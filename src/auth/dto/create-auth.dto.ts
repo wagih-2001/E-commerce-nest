@@ -7,7 +7,7 @@ import {
   IsString,
   Length,
 } from 'class-validator';
-import { GenderEnum, RoleEnum } from '../../common/enums/user.enum.js';
+import { GenderEnum } from '../../common/enums/user.enum.js';
 
 export class CreateAuthDto {
   @IsString()
@@ -15,7 +15,7 @@ export class CreateAuthDto {
   @Length(2, 20, {
     message: 'First name must be between 2 and 20 characters',
   })
-  firstName : string;
+  firstName: string;
 
   @IsString()
   @IsNotEmpty()
@@ -46,10 +46,4 @@ export class CreateAuthDto {
   })
   @IsOptional()
   gender: string;
-
-  @IsEnum(RoleEnum, {
-    message: 'Role is not valid',
-  })
-  @IsOptional()
-  role: string;
 }

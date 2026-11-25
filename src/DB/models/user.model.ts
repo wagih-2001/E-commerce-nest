@@ -1,8 +1,43 @@
 import { MongooseModule, Prop, Schema, SchemaFactory } from '@nestjs/mongoose';
 import { GenderEnum, RoleEnum } from '../../common/enums/user.enum.js';
-import { HydratedDocument } from 'mongoose';
+import { HydratedDocument, Types } from 'mongoose';
 import { hash } from '../../common/security/hash.js';
 import { Image, imageSchema } from '../../common/schemas/image.schema.js';
+
+@Schema({ _id: false })
+export class RefreshSession {
+  @Prop({ type: String, required: true })
+  sessionId: string;
+
+  @Prop({ type: String, required: true })
+  tokenHash: string;
+
+  @Prop({
+    type: String,
+    trim: true,
+    maxlength: 512,
+  })
+  userAgent?: string;
+
+  @Prop({
+    type: String,
+    trim: true,
+    maxlength: 45,
+  })
+  ipAddress?: string;
+
+  @Prop({ type: Date, required: true })
+  createdAt: Date;
+
+  @Prop({ type: Date, required: true })
+  expiresAt: Date;
+
+  @Prop({ type: Date, default: Date.now })
+  lastUsedAt: Date;
+}
+
+export const refreshSessionSchema =
+  SchemaFactory.createForClass(RefreshSession);
 
 @Schema({
   timestamps: true,
@@ -37,19 +72,13 @@ export class User {
   })
   email: string;
 
-  @Prop({
-    type: Date,
-  })
+  @Prop({ type: Date })
   confirmEmail: Date;
 
-  @Prop({
-    type: String,
-  })
+  @Prop({ type: String })
   confirmEmailOTP?: string;
 
-  @Prop({
-    type: Date,
-  })
+  @Prop({ type: Date })
   OTPExpiresAt?: Date;
 
   @Prop({
@@ -58,11 +87,12 @@ export class User {
     trim: true,
   })
   password: string;
+
   @Prop({
     type: String,
     enum: {
       values: Object.values(GenderEnum),
-      message: `{VALUE} Gender is not valid`,
+      message: '{VALUE} Gender is not valid',
     },
     default: GenderEnum.MALE,
   })
@@ -72,21 +102,31 @@ export class User {
     type: String,
     enum: {
       values: Object.values(RoleEnum),
-      message: `{VALUE} Gender is not valid`,
+      message: '{VALUE} Role is not valid',
     },
     default: RoleEnum.USER,
   })
   role: string;
 
-  @Prop({
-    type: imageSchema,
-  })
+  @Prop({ type: imageSchema })
   profilePic?: Image;
 
-  @Prop({
-    type: imageSchema,
-  })
+  @Prop({ type: imageSchema })
   coverPic?: Image;
+
+  // Refresh Token Sessions
+  @Prop({
+    type: [refreshSessionSchema],
+    default: [],
+  })
+  sessions: RefreshSession[];
+
+  // Password Reset
+  @Prop({ type: String })
+  passwordResetOTP?: string;
+
+  @Prop({ type: Date })
+  passwordResetOTPExpiresAt?: Date;
 }
 
 export const userSchema = SchemaFactory.createForClass(User);
@@ -108,7 +148,9 @@ userSchema
     this.lastName = lastName;
   });
 
-export type HUserDocument = HydratedDocument<User>;
+export type HUserDocument = HydratedDocument<User> & {
+  _id: Types.ObjectId;
+};
 export const UserModel = MongooseModule.forFeature([
   { name: User.name, schema: userSchema },
 ]);

@@ -22,4 +22,20 @@ export class MailService {
       this.logger.error(`Failed to send mail ${err}`);
     }
   }
+  async sendPasswordResetOtp(email: string, otp: string): Promise<void> {
+    try {
+      await this._mailService.sendMail({
+        to: email,
+        subject: 'Reset your password',
+        template: 'password-reset-otp',
+        context: {
+          passwordResetOTP: otp,
+        },
+      });
+
+      this.logger.log('send password reset otp successfully');
+    } catch (err) {
+      this.logger.error(`Failed to send mail ${err}`);
+    }
+  }
 }

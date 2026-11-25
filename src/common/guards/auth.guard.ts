@@ -21,7 +21,6 @@ export class AuthGuard implements CanActivate {
   ) {}
 
   async canActivate(context: ExecutionContext): Promise<boolean> {
-    // Get request
     const request = context.switchToHttp().getRequest();
 
     // Get Authorization header
@@ -31,13 +30,15 @@ export class AuthGuard implements CanActivate {
       throw new UnauthorizedException('Authorization header is missing');
     }
 
-    // Expected format:
-    // Bearer <token>
+    // Expected format: Bearer <token>
+    const [type, token, ...extraParts] = authHeader.trim().split(/\s+/);
 
-    const [type, token] = authHeader.split(' ');
-
-    // Validate header format
-    if (!type || !token || type.toLowerCase() !== 'bearer') {
+    if (
+      !type ||
+      !token ||
+      extraParts.length > 0 ||
+      type.toLowerCase() !== 'bearer'
+    ) {
       throw new UnauthorizedException(
         'Invalid authorization header format. Use Bearer <token>',
       );
@@ -46,23 +47,43 @@ export class AuthGuard implements CanActivate {
     // Verify Access Token
     const payload = await this._tokenService.verifyAccessToken(token);
 
-    // Find user
+    if (!payload.sessionId) {
+      throw new UnauthorizedException('Invalid session');
+    }
+
+    // Find user and exclude sensitive fields
     const userDoc = await this._userModel
       .findById(payload.sub)
-      .select('-password -confirmEmailOTP -OTPExpiresAt');
+      .select(
+        '-password -confirmEmailOTP -OTPExpiresAt -passwordResetOTP -passwordResetOTPExpiresAt -sessions.tokenHash',
+      );
 
-    // User doesn't exist
     if (!userDoc) {
       throw new UnauthorizedException('User not found');
     }
 
-    // Make sure token role matches current database role
+    // Validate current user role
     if (payload.role !== userDoc.role) {
       throw new UnauthorizedException('Invalid user role');
     }
 
-    // Attach user to request
+    // Validate session
+    const currentSession = userDoc.sessions.find(
+      (session) => session.sessionId === payload.sessionId,
+    );
+
+    if (!currentSession) {
+      throw new UnauthorizedException('Session is no longer valid');
+    }
+
+    // Validate session expiration
+    if (currentSession.expiresAt.getTime() <= Date.now()) {
+      throw new UnauthorizedException('Session has expired');
+    }
+
+    // Attach authenticated user to request
     request.user = userDoc;
+    request.authSessionId = payload.sessionId;
 
     return true;
   }

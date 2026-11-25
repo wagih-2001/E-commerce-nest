@@ -4,6 +4,7 @@ import { TransformInterceptor } from './common/interceptor/transform.interceptor
 import { LoggerInterceptor } from './common/interceptor/logger.interceptor.js';
 import { ValidationPipe } from '@nestjs/common';
 import { corsConfig } from './common/utils/cors.utils.js';
+import cookieParser from 'cookie-parser';
 
 async function bootstrap() {
   const app = await NestFactory.create(AppModule);
@@ -12,6 +13,9 @@ async function bootstrap() {
 
   // CORS Configuration
   app.enableCors(corsConfig);
+
+  // Cookie Parser
+  app.use(cookieParser());
 
   app.useGlobalInterceptors(new TransformInterceptor());
   app.useGlobalInterceptors(new LoggerInterceptor());
