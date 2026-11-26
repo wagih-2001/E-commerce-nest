@@ -9,6 +9,7 @@ import {
   Request,
   UseGuards,
   UnauthorizedException,
+  Query,
 } from '@nestjs/common';
 
 import { CouponService } from './coupon.service.js';
@@ -20,6 +21,7 @@ import type { Request as ExpressRequest } from 'express';
 import { AuthGuard } from '../common/guards/auth.guard.js';
 import { AdminGuard } from '../common/guards/admin.guard.js';
 import { Types } from 'mongoose';
+import { PaginationQueryDto } from '../common/dto/pagination-query.dto.js';
 
 @Controller('coupon')
 export class CouponController {
@@ -69,8 +71,8 @@ export class CouponController {
 
   @Get()
   @UseGuards(AuthGuard, AdminGuard)
-  findAll() {
-    return this.couponService.findAll();
+  findAll(@Query() query: PaginationQueryDto) {
+    return this.couponService.findAll(query);
   }
 
   @Get(':id')

@@ -14,6 +14,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Coupon, HCouponDocument } from '../DB/models/coupon.model.js';
 
 import { Cart, HCartDocument } from '../DB/models/cart.model.js';
+import { PaginationQueryDto } from '../common/dto/pagination-query.dto.js';
 
 @Injectable()
 export class CouponService {
@@ -239,10 +240,30 @@ export class CouponService {
   }
 
   // READ ALL
-  findAll() {
-    return this._couponModel
-      .find()
-      .populate('createdBy', 'email firstName lastName -_id');
+  async findAll({ page = 1, limit = 10 }: PaginationQueryDto) {
+    const skip = (page - 1) * limit;
+
+    const [coupons, total] = await Promise.all([
+      this._couponModel
+        .find()
+        .populate('createdBy', 'email firstName lastName -_id')
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .exec(),
+
+      this._couponModel.countDocuments().exec(),
+    ]);
+
+    return {
+      data: coupons,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
   }
 
   // READ ONE

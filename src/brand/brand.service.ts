@@ -10,6 +10,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { Brand, HBrandDocument } from '../DB/models/brand.model.js';
 import { CloudinaryService } from '../common/services/cloudinary.js';
 import { Category, HCategoryDocument } from '../DB/models/category.model.js';
+import { PaginationQueryDto } from '../common/dto/pagination-query.dto.js';
 
 @Injectable()
 export class BrandService {
@@ -49,8 +50,30 @@ export class BrandService {
     return createBrand;
   }
 
-  findAll() {
-    return this._brandModel.find().populate('categories');
+  async findAll({ page = 1, limit = 10 }: PaginationQueryDto) {
+    const skip = (page - 1) * limit;
+
+    const [brands, total] = await Promise.all([
+      this._brandModel
+        .find()
+        .populate('categories')
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .exec(),
+
+      this._brandModel.countDocuments().exec(),
+    ]);
+
+    return {
+      data: brands,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
   }
 
   findOne(id: string) {

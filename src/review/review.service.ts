@@ -11,6 +11,7 @@ import { InjectModel } from '@nestjs/mongoose';
 import { HReviewDocument, Review } from '../DB/models/review.model.js';
 import { HProductDocument, Product } from '../DB/models/product.model.js';
 import { Model, Types } from 'mongoose';
+import { PaginationQueryDto } from '../common/dto/pagination-query.dto.js';
 
 @Injectable()
 export class ReviewService {
@@ -65,18 +66,148 @@ export class ReviewService {
     return newReview;
   }
 
-  async findAll() {
-    return await this._reviewModel.find().populate([
+  async findAll({ page = 1, limit = 10 }: PaginationQueryDto) {
+    const skip = (page - 1) * limit;
+
+    const [reviews, total] = await Promise.all([
+      this._reviewModel
+        .find()
+        .populate([
+          { path: 'user', select: 'firstName lastName email -_id' },
+          { path: 'product' },
+        ])
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .exec(),
+
+      this._reviewModel.countDocuments().exec(),
+    ]);
+
+    return {
+      data: reviews,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+  async findByProduct(
+    productId: string,
+    { page = 1, limit = 10 }: PaginationQueryDto,
+  ) {
+    if (!Types.ObjectId.isValid(productId)) {
+      throw new BadRequestException('Invalid product ID');
+    }
+
+    const productExists = await this._productModel.exists({
+      _id: productId,
+    });
+
+    if (!productExists) {
+      throw new NotFoundException('Product not found');
+    }
+
+    const filter = { product: new Types.ObjectId(productId) };
+    const skip = (page - 1) * limit;
+
+    const [reviews, total] = await Promise.all([
+      this._reviewModel
+        .find(filter)
+        .populate([
+          { path: 'user', select: 'firstName lastName email -_id' },
+          { path: 'product' },
+        ])
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .exec(),
+
+      this._reviewModel.countDocuments(filter).exec(),
+    ]);
+
+    return {
+      data: reviews,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
+  }
+  async getProductRatingSummary(productId: string) {
+    if (!Types.ObjectId.isValid(productId)) {
+      throw new BadRequestException('Invalid product ID');
+    }
+
+    const productExists = await this._productModel.exists({
+      _id: productId,
+    });
+
+    if (!productExists) {
+      throw new NotFoundException('Product not found');
+    }
+
+    const [summary] = await this._reviewModel.aggregate([
       {
-        path: 'user',
-        select: 'firstName lastName email -_id',
+        $match: {
+          product: new Types.ObjectId(productId),
+        },
       },
       {
-        path: 'product',
+        $group: {
+          _id: null,
+          averageRating: { $avg: '$rating' },
+          totalReviews: { $sum: 1 },
+          ratings: { $push: '$rating' },
+        },
+      },
+      {
+        $project: {
+          _id: 0,
+          averageRating: { $round: ['$averageRating', 1] },
+          totalReviews: 1,
+          ratingDistribution: {
+            $arrayToObject: {
+              $map: {
+                input: [1, 2, 3, 4, 5],
+                as: 'rating',
+                in: {
+                  k: { $toString: '$$rating' },
+                  v: {
+                    $size: {
+                      $filter: {
+                        input: '$ratings',
+                        as: 'value',
+                        cond: { $eq: ['$$value', '$$rating'] },
+                      },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
       },
     ]);
-  }
 
+    return (
+      summary ?? {
+        averageRating: 0,
+        totalReviews: 0,
+        ratingDistribution: {
+          '1': 0,
+          '2': 0,
+          '3': 0,
+          '4': 0,
+          '5': 0,
+        },
+      }
+    );
+  }
   async findOne(id: string) {
     if (!Types.ObjectId.isValid(id)) {
       throw new BadRequestException('Invalid review id');
@@ -167,7 +298,6 @@ export class ReviewService {
 
     // 5. Return a success response
     return {
-      success: true,
       message: 'Review deleted successfully',
     };
   }

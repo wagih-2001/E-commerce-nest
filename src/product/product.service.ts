@@ -11,6 +11,7 @@ import { Model, Types } from 'mongoose';
 import { Category, HCategoryDocument } from '../DB/models/category.model.js';
 import { Brand, HBrandDocument } from '../DB/models/brand.model.js';
 import { CloudinaryService } from '../common/services/cloudinary.js';
+import { GetProductsQueryDto } from './dto/get-products-query.dto.js';
 
 @Injectable()
 export class ProductService {
@@ -75,8 +76,82 @@ export class ProductService {
     return createProduct;
   }
 
-  async findAll() {
-    return await this._productModel.find().populate(['category', 'brand']);
+  async findAll(query: GetProductsQueryDto) {
+    const {
+      page = 1,
+      limit = 10,
+      search,
+      category,
+      brand,
+      minPrice,
+      maxPrice,
+      sortBy = 'createdAt',
+      sortOrder = 'desc',
+      inStock,
+    } = query;
+
+    if (
+      minPrice !== undefined &&
+      maxPrice !== undefined &&
+      minPrice > maxPrice
+    ) {
+      throw new BadRequestException(
+        'minPrice must be less than or equal to maxPrice',
+      );
+    }
+
+    const filter: Record<string, any> = {};
+
+    if (search) {
+      const escapedSearch = search.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      filter.name = { $regex: escapedSearch, $options: 'i' };
+    }
+
+    if (category) {
+      filter.category = new Types.ObjectId(category);
+    }
+
+    if (brand) {
+      filter.brand = new Types.ObjectId(brand);
+    }
+
+    if (minPrice !== undefined || maxPrice !== undefined) {
+      filter.price = {};
+
+      if (minPrice !== undefined) filter.price.$gte = minPrice;
+      if (maxPrice !== undefined) filter.price.$lte = maxPrice;
+    }
+
+    if (inStock === true) {
+      filter.stock = { $gt: 0 };
+    } else if (inStock === false) {
+      filter.stock = 0;
+    }
+
+    const skip = (page - 1) * limit;
+    const sortDirection = sortOrder === 'asc' ? 1 : -1;
+
+    const [products, total] = await Promise.all([
+      this._productModel
+        .find(filter)
+        .populate(['category', 'brand'])
+        .sort({ [sortBy]: sortDirection, _id: sortDirection })
+        .skip(skip)
+        .limit(limit)
+        .exec(),
+
+      this._productModel.countDocuments(filter).exec(),
+    ]);
+
+    return {
+      data: products,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
   }
 
   async findOne(id: string) {

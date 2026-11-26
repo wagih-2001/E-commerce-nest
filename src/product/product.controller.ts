@@ -11,6 +11,7 @@ import {
   UploadedFiles,
   Request,
   UnauthorizedException,
+  Query,
 } from '@nestjs/common';
 
 import { ProductService } from './product.service.js';
@@ -30,6 +31,7 @@ import { CashingService } from '../cashing/cashing.service.js';
 import { RedisCacheInterceptor } from '../cashing/interceptors/redis-cache.interceptor.js';
 import { CacheResponse } from '../cashing/decorators/cache-response.decorator.js';
 import { OptionalAuthGuard } from '../common/guards/optional-auth.guard.js';
+import { GetProductsQueryDto } from './dto/get-products-query.dto.js';
 
 @Controller('product')
 export class ProductController {
@@ -63,7 +65,6 @@ export class ProductController {
     await this._cashingService.delByPattern('http-cache:v1:products:*');
 
     return {
-      success: true,
       message: 'Product created successfully',
       data: createdProduct,
     };
@@ -77,8 +78,8 @@ export class ProductController {
     namespace: 'products',
     ttl: 300,
   })
-  findAll() {
-    return this._productService.findAll();
+  findAll(@Query() query: GetProductsQueryDto) {
+    return this._productService.findAll(query);
   }
 
   // Get Single Product
@@ -112,7 +113,6 @@ export class ProductController {
     await this._cashingService.delByPattern('http-cache:v1:products:*');
 
     return {
-      success: true,
       message: 'Product updated successfully',
       data: updatedProduct,
     };
@@ -128,7 +128,6 @@ export class ProductController {
     await this._cashingService.delByPattern('http-cache:v1:products:*');
 
     return {
-      success: true,
       message: 'Product deleted successfully',
       data: deletedProduct,
     };

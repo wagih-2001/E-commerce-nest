@@ -48,7 +48,6 @@ export class AuthController {
     const user = await this.authService.signup(createAuthDto);
 
     return {
-      success: true,
       message: 'Account created successfully',
       data: user,
     };
@@ -89,7 +88,6 @@ export class AuthController {
     // Return access token only.
 
     return {
-      success: true,
       message: 'Login successful',
       data: {
         accessToken: result.accessToken,
@@ -117,7 +115,6 @@ export class AuthController {
     );
 
     return {
-      success: true,
       message: 'Google login successful',
       data: {
         accessToken: result.accessToken,
@@ -149,7 +146,6 @@ export class AuthController {
     );
 
     return {
-      success: true,
       message: 'Token refreshed successfully',
       data: {
         accessToken: result.accessToken,
@@ -175,7 +171,6 @@ export class AuthController {
     }
 
     return {
-      success: true,
       message: 'Logged out successfully',
     };
   }
@@ -189,7 +184,6 @@ export class AuthController {
     );
 
     return {
-      success: true,
       message: 'Sessions fetched successfully',
       data: sessions,
     };
@@ -215,7 +209,6 @@ export class AuthController {
     }
 
     return {
-      success: true,
       ...result,
     };
   }
@@ -235,7 +228,6 @@ export class AuthController {
     );
 
     return {
-      success: true,
       ...result,
     };
   }
@@ -264,7 +256,6 @@ export class AuthController {
   @UseGuards(AuthGuard)
   async getProfile(@Req() request: AuthenticatedRequest) {
     return {
-      success: true,
       message: 'Profile fetched successfully',
       data: request.user,
     };
@@ -283,7 +274,6 @@ export class AuthController {
     const updatedUser = await this.authService.saveProfilePic(userId, file);
 
     return {
-      success: true,
       message: 'Profile image updated successfully',
       data: updatedUser,
     };

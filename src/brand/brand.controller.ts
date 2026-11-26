@@ -11,6 +11,7 @@ import {
   UploadedFile,
   Request,
   UnauthorizedException,
+  Query,
 } from '@nestjs/common';
 
 import { BrandService } from './brand.service.js';
@@ -30,6 +31,7 @@ import { Types } from 'mongoose';
 import { CashingService } from '../cashing/cashing.service.js';
 import { RedisCacheInterceptor } from '../cashing/interceptors/redis-cache.interceptor.js';
 import { CacheResponse } from '../cashing/decorators/cache-response.decorator.js';
+import { PaginationQueryDto } from '../common/dto/pagination-query.dto.js';
 
 @Controller('brand')
 export class BrandController {
@@ -61,7 +63,6 @@ export class BrandController {
     await this._cashingService.delByPattern('http-cache:v1:brands:*');
 
     return {
-      success: true,
       message: 'Brand created successfully',
       data: createdBrand,
     };
@@ -74,8 +75,8 @@ export class BrandController {
     namespace: 'brands',
     ttl: 300,
   })
-  findAll() {
-    return this._brandService.findAll();
+  findAll(@Query() query: PaginationQueryDto) {
+    return this._brandService.findAll(query);
   }
 
   @Get(':id')
@@ -106,7 +107,6 @@ export class BrandController {
     await this._cashingService.delByPattern('http-cache:v1:brands:*');
 
     return {
-      success: true,
       message: 'Brand updated successfully',
       data: updatedBrand,
     };
@@ -119,6 +119,9 @@ export class BrandController {
 
     await this._cashingService.delByPattern('http-cache:v1:brands:*');
 
-    return deletedBrand;
+    return {
+      message: 'Brand deleted successfully',
+      data: deletedBrand,
+    };
   }
 }

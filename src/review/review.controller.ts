@@ -9,6 +9,7 @@ import {
   UseGuards,
   Request,
   UnauthorizedException,
+  Query,
 } from '@nestjs/common';
 import { ReviewService } from './review.service.js';
 import { CreateReviewDto } from './dto/create-review.dto.js';
@@ -16,6 +17,7 @@ import { UpdateReviewDto } from './dto/update-review.dto.js';
 import { AuthGuard } from '../common/guards/auth.guard.js';
 import type { Request as ExpressRequest } from 'express';
 import { Types } from 'mongoose';
+import { PaginationQueryDto } from '../common/dto/pagination-query.dto.js';
 
 @Controller('review')
 export class ReviewController {
@@ -35,8 +37,21 @@ export class ReviewController {
   }
 
   @Get()
-  findAll() {
-    return this.reviewService.findAll();
+  findAll(@Query() query: PaginationQueryDto) {
+    return this.reviewService.findAll(query);
+  }
+
+  @Get('product/:productId')
+  findByProduct(
+    @Param('productId') productId: string,
+    @Query() query: PaginationQueryDto,
+  ) {
+    return this.reviewService.findByProduct(productId, query);
+  }
+
+  @Get('product/:productId/summary')
+  getProductRatingSummary(@Param('productId') productId: string) {
+    return this.reviewService.getProductRatingSummary(productId);
   }
 
   @Get(':id')

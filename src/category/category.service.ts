@@ -39,12 +39,43 @@ export class CategoryService {
     return createCategory;
   }
 
-  findAll() {
-    return this._CategoryModel.find();
+  async findAll(page: number = 1, limit: number = 10) {
+    const skip = (page - 1) * limit;
+
+    const [categories, total] = await Promise.all([
+      this._CategoryModel
+        .find()
+        .sort({ createdAt: -1, _id: -1 })
+        .skip(skip)
+        .limit(limit)
+        .exec(),
+
+      this._CategoryModel.countDocuments().exec(),
+    ]);
+
+    return {
+      data: categories,
+      pagination: {
+        total,
+        page,
+        limit,
+        totalPages: Math.ceil(total / limit),
+      },
+    };
   }
 
-  findOne(id: string) {
-    return this._CategoryModel.findById(id);
+  async findOne(id: string) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('Invalid category ID');
+    }
+
+    const category = await this._CategoryModel.findById(id);
+
+    if (!category) {
+      throw new NotFoundException('Category not found');
+    }
+
+    return category;
   }
 
   async update(
@@ -78,20 +109,22 @@ export class CategoryService {
   }
 
   async remove(id: string) {
+    if (!Types.ObjectId.isValid(id)) {
+      throw new BadRequestException('Invalid category ID');
+    }
+
     const category = await this._CategoryModel.findById(id);
+
     if (!category) {
       throw new NotFoundException('Category not found');
     }
+
+    await this._CategoryModel.findByIdAndDelete(id);
 
     if (category.logo?.public_id) {
       await this._cloudinaryService.deleteImage(category.logo.public_id);
     }
 
-    await this._CategoryModel.findByIdAndDelete(id);
-
-    return {
-      success: true,
-      message: 'Category deleted successfully',
-    };
+    return category;
   }
 }

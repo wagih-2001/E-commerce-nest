@@ -463,7 +463,6 @@ export class OrderService {
     ]);
 
     return {
-      success: true,
       data: orders,
       pagination: {
         total,
@@ -487,10 +486,7 @@ export class OrderService {
       throw new NotFoundException('Order not found');
     }
 
-    return {
-      success: true,
-      data: order,
-    };
+    return order;
   }
 
   // 3. Get All Orders (Admin)
@@ -506,7 +502,7 @@ export class OrderService {
     const skip = (page - 1) * limit;
 
     const filter: Record<string, any> = {};
-    
+
     if (status) {
       filter.orderStatus = status;
     }
