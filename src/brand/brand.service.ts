@@ -152,9 +152,6 @@ export class BrandService {
     await this._brandModel.findByIdAndDelete(id);
 
     // 5. Return response
-    return {
-      success: true,
-      message: 'Brand deleted successfully',
-    };
+    return brand;
   }
 }

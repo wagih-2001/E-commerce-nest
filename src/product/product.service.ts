@@ -287,31 +287,28 @@ export class ProductService {
   }
 
   async remove(id: string) {
-    // 1. Check product valid id
     if (!Types.ObjectId.isValid(id)) {
-      throw new BadRequestException('Invalid product id');
+      throw new BadRequestException('Invalid product ID');
     }
 
-    // 2. Check product exists
     const product = await this._productModel.findById(id);
 
     if (!product) {
       throw new NotFoundException('Product not found');
     }
 
-    // 3.Delete images
+    await product.deleteOne();
+
     await Promise.all(
       product.images.map((image) =>
         this._cloudinaryService.deleteImage(image.public_id),
       ),
     );
 
-    // 4.Delete product folder
     const productFolder = `ecommerce/products/${product._id}`;
 
     await this._cloudinaryService.deleteFolder(productFolder);
 
-    // 5.Delete product from MongoDB
-    await this._productModel.findByIdAndDelete(id);
+    return product;
   }
 }

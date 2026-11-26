@@ -530,7 +530,6 @@ export class OrderService {
     ]);
 
     return {
-      success: true,
       data: orders,
       pagination: {
         total,

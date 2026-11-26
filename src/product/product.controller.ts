@@ -124,7 +124,6 @@ export class ProductController {
   async remove(@Param('id') id: string) {
     const deletedProduct = await this._productService.remove(id);
 
-    // Invalidate product cache after successful deletion
     await this._cashingService.delByPattern('http-cache:v1:products:*');
 
     return {
