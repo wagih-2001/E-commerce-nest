@@ -1,54 +1,75 @@
-# E-COMMERCE NESTJS API
+# E-Commerce API Reference
 
-## Frontend Integration Documentation — Complete Endpoint Reference
+This document describes the HTTP API implemented on the repository's `main` branch.
 
-**Repository:** https://github.com/wagih-2001/E-commerce-nest
-**Branch reviewed:** `main`
-**Stack:** NestJS • TypeScript • MongoDB/Mongoose • JWT • Cloudinary • Multer • Redis
-**Base URL:** `{{BASE_URL}}`
-**Global prefix:** No `setGlobalPrefix()` was found in the inspected `main.ts`. Use the deployed API origin followed by the routes below.
+- **Repository:** https://github.com/wagih-2001/E-commerce-nest
+- **Base URL:** `{{BASE_URL}}`
+- **Global route prefix:** None
+- **Default local port:** `3040` (overridable with `PORT`)
+- **Content types:** `application/json` for normal requests; `multipart/form-data` for image uploads.
+- **Authentication:** Bearer access token; refresh token is an HttpOnly cookie.
 
-> This document follows the structure of the supplied Order Module guide, but applies it to every route found in the repository controllers. Request fields and behavior are based on the current controller, DTO, guard, and service source. Response examples are illustrative unless explicitly described as the controller/service return shape.
+> Replace `{{BASE_URL}}` with your deployed API origin, for example `http://localhost:3040`. This guide documents the source code currently in the repository. Examples show the response structure after the global response interceptor unless explicitly described otherwise. Dynamic IDs and URLs are placeholders.
 
 ---
 
-# 1. Base URL, Authentication, and Global Behavior
+## 1. Global API behavior
 
-## Base URL
+### 1.1 Authentication
 
-```text
-{{BASE_URL}}
-```
-
-## Authentication
-
-Protected endpoints require:
+Protected endpoints expect this header:
 
 ```http
-Authorization: Bearer <access_token>
+Authorization: Bearer <ACCESS_TOKEN>
 ```
 
-The repository's `AuthGuard` expects the exact `Bearer <token>` format. It verifies the access token, loads the user from MongoDB, and checks that the token role matches the current database role.
+The access token is role-specific and carries the user's ID, role, and session ID. The required `AuthGuard` verifies the JWT, loads the current user, checks the token role against the database role, and confirms that the token's session still exists and has not expired.
 
 Roles:
 
-- `USER`
-- `ADMIN`
+| Role | Description |
+| --- | --- |
+| `USER` | Normal customer account |
+| `ADMIN` | Administrative account |
 
-Access notation in this guide:
+Access labels used below:
 
-- **Public:** no token required.
-- **Authenticated:** valid USER or ADMIN token.
-- **ADMIN:** valid token plus `AdminGuard`.
-- **Optional Auth:** no token is allowed; if a token is supplied, it must be valid.
+- **Public:** no access token required.
+- **Optional Auth:** guest requests are allowed. When an Authorization header is supplied, it must be valid.
+- **Authenticated:** valid USER or ADMIN access token required.
+- **ADMIN:** authenticated user must have the ADMIN role.
 
-## Global Validation
+**Important implementation note:** the current `OptionalAuthGuard` validates the access JWT and role but does not check that the referenced session still exists in the database. The required `AuthGuard` does perform that session check.
 
-The app configures a global `ValidationPipe` with transformation, whitelisting, and rejection of non-whitelisted fields. DTO constraints described below are enforced by the backend. Unknown request properties may be rejected.
+### 1.2 Refresh-token cookie
 
-## Global Success Response
+Login and Google login return an access token in JSON and set a refresh token in a cookie:
 
-The global `TransformInterceptor` wraps normal successful controller results:
+| Property | Current setting |
+| --- | --- |
+| Cookie name | `refreshToken` |
+| HttpOnly | `true` |
+| Path | `/auth` |
+| SameSite | `lax` by default; configurable to `none` |
+| Secure | Enabled in production or when SameSite is `none` |
+
+The frontend must send credentials/cookies when calling refresh and logout endpoints. With Axios, use `withCredentials: true`; with Fetch, use `credentials: "include"`. The API CORS configuration enables credentials and reads allowed origins from `CORS_ORIGIN`.
+
+### 1.3 Validation
+
+The global ValidationPipe is configured with:
+
+- `transform: true`
+- `whitelist: true`
+- `forbidNonWhitelisted: true`
+
+DTO-backed requests are transformed and validated. Unknown properties are rejected. Query pagination uses `page` (default `1`) and `limit` (default `10`, maximum `100`) unless a more specific query DTO is documented.
+
+### 1.4 Success response envelope
+
+The global `TransformInterceptor` wraps ordinary successful results. The exact envelope depends on the object returned by the controller/service.
+
+A plain returned value/document is wrapped as:
 
 ```json
 {
@@ -58,83 +79,185 @@ The global `TransformInterceptor` wraps normal successful controller results:
 }
 ```
 
-Some controllers already return objects containing `success`, `message`, or `data`; in those cases the global wrapper can produce nested data. Examples below show the controller/service payload where practical. Confirm exact status codes and envelope against the running deployment.
+When the returned object has `data` or `pagination`, these known properties are promoted into the envelope:
 
-## File Upload Rules
+```json
+{
+  "success": true,
+  "statusCode": 200,
+  "data": [],
+  "pagination": {
+    "total": 24,
+    "page": 1,
+    "limit": 10,
+    "totalPages": 3
+  }
+}
+```
 
-Multer uses memory storage. Accepted image MIME types are jpg, jpeg, png, webp. Maximum file size is **5 MB per file**.
+A returned `message` is also promoted when present:
 
-- Single image field: `file`
-- Product images field: `images` (up to 5 files)
-- Send uploads as `multipart/form-data`.
-- For multipart numeric fields, send numeric text values; DTO transforms them to numbers.
-- For multipart arrays such as brand `categories`, send a JSON string such as `["CATEGORY_ID_1","CATEGORY_ID_2"]`.
+```json
+{
+  "success": true,
+  "statusCode": 200,
+  "message": "Operation completed",
+  "data": {}
+}
+```
 
-## Endpoint Index
+If the controller returns an object without `data` or `pagination` (for example, `{ "message": "Logged out" }` or a coupon validation result), that entire object is placed inside the envelope's `data` property.
 
-| Module   | Method | Endpoint                        | Access                           |
-| -------- | ------ | ------------------------------- | -------------------------------- |
-| Auth     | POST   | `/auth/signup`                  | Public                           |
-| Auth     | PATCH  | `/auth/verify-email`            | Public                           |
-| Auth     | PATCH  | `/auth/resend-otp`              | Public                           |
-| Auth     | POST   | `/auth/login`                   | Public                           |
-| Auth     | GET    | `/auth/profile`                 | Authenticated                    |
-| Auth     | PATCH  | `/auth/profile-pic`             | Authenticated                    |
-| Category | POST   | `/category/create-category`     | ADMIN                            |
-| Category | GET    | `/category`                     | Optional Auth                    |
-| Category | GET    | `/category/:id`                 | Optional Auth                    |
-| Category | PATCH  | `/category/update-category/:id` | ADMIN                            |
-| Category | DELETE | `/category/delete-category/:id` | ADMIN                            |
-| Brand    | POST   | `/brand/create-brand`           | ADMIN                            |
-| Brand    | GET    | `/brand`                        | Optional Auth                    |
-| Brand    | GET    | `/brand/:id`                    | Optional Auth                    |
-| Brand    | PATCH  | `/brand/update-brand/:id`       | ADMIN                            |
-| Brand    | DELETE | `/brand/delete-brand/:id`       | ADMIN                            |
-| Product  | POST   | `/product/create-product`       | ADMIN                            |
-| Product  | GET    | `/product`                      | Optional Auth                    |
-| Product  | GET    | `/product/:id`                  | Optional Auth                    |
-| Product  | PATCH  | `/product/update-product/:id`   | ADMIN                            |
-| Product  | DELETE | `/product/delete-product/:id`   | ADMIN                            |
-| Cart     | POST   | `/cart/add-to-cart`             | Authenticated                    |
-| Cart     | GET    | `/cart`                         | Authenticated                    |
-| Cart     | PATCH  | `/cart/update-cart/:productId`  | Authenticated                    |
-| Cart     | DELETE | `/cart/remove-item/:productId`  | Authenticated                    |
-| Review   | POST   | `/review/create-review`         | Authenticated                    |
-| Review   | GET    | `/review`                       | Public                           |
-| Review   | GET    | `/review/:id`                   | Public                           |
-| Review   | PATCH  | `/review/update-review/:id`     | Authenticated; owner only        |
-| Review   | DELETE | `/review/delete-review/:id`     | Authenticated; owner only        |
-| Coupon   | POST   | `/coupon/create-coupon`         | ADMIN                            |
-| Coupon   | POST   | `/coupon/validate-coupon`       | Authenticated                    |
-| Coupon   | POST   | `/coupon/apply-coupon`          | Authenticated                    |
-| Coupon   | DELETE | `/coupon/remove-coupon`         | Authenticated                    |
-| Coupon   | GET    | `/coupon`                       | ADMIN                            |
-| Coupon   | GET    | `/coupon/:id`                   | ADMIN                            |
-| Coupon   | PATCH  | `/coupon/update-coupon/:id`     | ADMIN                            |
-| Coupon   | DELETE | `/coupon/delete-coupon/:id`     | ADMIN                            |
-| Order    | POST   | `/order/create-order`           | Authenticated                    |
-| Order    | POST   | `/order/confirm-order/:id`      | ADMIN                            |
-| Order    | PATCH  | `/order/cancel/:id`             | Authenticated; owner/admin rules |
-| Order    | GET    | `/order/my-orders`              | Authenticated                    |
-| Order    | GET    | `/order`                        | ADMIN                            |
-| Order    | GET    | `/order/:id`                    | Authenticated; owner or ADMIN    |
-| App      | GET    | `/`                             | Public                           |
+If a handler already returns an object containing a boolean `success`, the interceptor preserves its properties and replaces/adds `statusCode`.
+
+**Do not assume every endpoint has identical nesting.** Follow the example for the specific endpoint below.
+
+### 1.5 HTTP status codes
+
+Nest's default status codes apply unless the controller explicitly overrides them:
+
+| Operation | Typical status |
+| --- | --- |
+| POST without explicit HttpCode | `201 Created` |
+| POST with `@HttpCode(200)` | `200 OK` |
+| GET | `200 OK` |
+| PATCH | `200 OK` |
+| DELETE | `200 OK` |
+
+Login, Google login, refresh-token, logout, logout-all, forgot-password, reset-password, and delete-session explicitly use HTTP 200 where indicated by the controller. Signup and create-resource endpoints use Nest's default POST status (201).
+
+### 1.6 Common errors
+
+The following HTTP status codes are used by Nest exceptions in the current services/guards:
+
+| Status | Meaning |
+| --- | --- |
+| `400` | Invalid DTO, invalid ID/input, expired/invalid OTP, invalid state, or insufficient stock |
+| `401` | Missing/invalid/expired access token, invalid session, or authentication failure |
+| `403` | Authenticated user lacks permission or does not own the requested resource |
+| `404` | Requested user/resource/product/order/coupon not found |
+| `409` | Duplicate review or coupon conflict where explicitly handled |
+
+The global validation pipe returns a 400 response for DTO validation errors. Exact error message text can vary by failing validation/service branch.
+
+### 1.7 File upload rules
+
+Multer uses memory storage. Supported image MIME types:
+
+- `image/jpg`
+- `image/jpeg`
+- `image/png`
+- `image/webp`
+
+Maximum file size: **5 MB per file**.
+
+| Feature | Multipart field | Limit |
+| --- | --- | --- |
+| Profile picture | `file` | One image |
+| Category logo | `file` | One image |
+| Brand logo | `file` | One image |
+| Product images | `images` | Up to 5 images |
+
+For brand create/update, the `categories` multipart field is transformed from JSON text to an array. Send it as:
+
+```text
+["CATEGORY_ID_1","CATEGORY_ID_2"]
+```
 
 ---
 
-# 2. Authentication Module
+## 2. Endpoint index
 
-Base path: `{{BASE_URL}}/auth`
+### Authentication
 
-## 2.1 Sign Up
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| POST | `/auth/signup` | Public |
+| PATCH | `/auth/verify-email` | Public |
+| PATCH | `/auth/resend-otp` | Public |
+| POST | `/auth/login` | Public |
+| POST | `/auth/google` | Public |
+| POST | `/auth/refresh-token` | Refresh cookie |
+| POST | `/auth/logout` | Refresh cookie if available |
+| GET | `/auth/sessions` | Authenticated |
+| DELETE | `/auth/sessions/:sessionId` | Authenticated |
+| POST | `/auth/logout-all` | Authenticated |
+| POST | `/auth/forgot-password` | Public |
+| POST | `/auth/reset-password` | Public |
+| GET | `/auth/profile` | Authenticated |
+| PATCH | `/auth/profile-pic` | Authenticated |
 
-**POST** `{{BASE_URL}}/auth/signup`
-**Auth:** Public
+### Catalog
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| POST | `/category/create-category` | ADMIN |
+| GET | `/category` | Optional Auth |
+| GET | `/category/:id` | Optional Auth |
+| PATCH | `/category/update-category/:id` | ADMIN |
+| DELETE | `/category/delete-category/:id` | ADMIN |
+| POST | `/brand/create-brand` | ADMIN |
+| GET | `/brand` | Optional Auth |
+| GET | `/brand/:id` | Optional Auth |
+| PATCH | `/brand/update-brand/:id` | ADMIN |
+| DELETE | `/brand/delete-brand/:id` | ADMIN |
+| POST | `/product/create-product` | ADMIN |
+| GET | `/product` | Optional Auth |
+| GET | `/product/:id` | Optional Auth |
+| PATCH | `/product/update-product/:id` | ADMIN |
+| DELETE | `/product/delete-product/:id` | ADMIN |
+
+### Shopping, coupons, reviews, and orders
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| POST | `/cart/add-to-cart` | Authenticated |
+| GET | `/cart` | Authenticated |
+| PATCH | `/cart/update-cart/:productId` | Authenticated |
+| DELETE | `/cart/remove-item/:productId` | Authenticated |
+| POST | `/coupon/create-coupon` | ADMIN |
+| POST | `/coupon/validate-coupon` | Authenticated |
+| POST | `/coupon/apply-coupon` | Authenticated |
+| DELETE | `/coupon/remove-coupon` | Authenticated |
+| GET | `/coupon` | ADMIN |
+| GET | `/coupon/:id` | ADMIN |
+| PATCH | `/coupon/update-coupon/:id` | ADMIN |
+| DELETE | `/coupon/delete-coupon/:id` | ADMIN |
+| POST | `/review/create-review` | Authenticated |
+| GET | `/review` | Public |
+| GET | `/review/product/:productId` | Public |
+| GET | `/review/product/:productId/summary` | Public |
+| GET | `/review/:id` | Public |
+| PATCH | `/review/update-review/:id` | Authenticated; owner only |
+| DELETE | `/review/delete-review/:id` | Authenticated; owner only |
+| POST | `/order/create-order` | Authenticated |
+| POST | `/order/confirm-order/:id` | ADMIN |
+| PATCH | `/order/cancel/:id` | Authenticated; owner/admin rules |
+| GET | `/order/my-orders` | Authenticated |
+| GET | `/order` | ADMIN |
+| GET | `/order/:id` | Authenticated; owner or ADMIN |
+
+### Application
+
+| Method | Endpoint | Access |
+| --- | --- | --- |
+| GET | `/` | Public |
+
+---
+
+## 3. Authentication module
+
+Base path: `{{BASE_URL}}/auth`.
+
+### 3.1 Sign up
+
+`POST /auth/signup` — **Public**
+
+Creates a regular USER account and sends an email verification OTP.
+
 **Content-Type:** `application/json`
 
-Creates a new user and sends an email verification OTP.
-
-### Request Body
+Request:
 
 ```json
 {
@@ -146,54 +269,49 @@ Creates a new user and sends an email verification OTP.
 }
 ```
 
-| Field     | Required          | Rules / notes                                                           |
-| --------- | ----------------- | ----------------------------------------------------------------------- |
-| firstName | Yes               | String, 2–20 characters.                                                |
-| lastName  | Yes               | String, 2–20 characters.                                                |
-| email     | Yes               | Valid email; trimmed and lowercased.                                    |
-| password  | Yes               | String, 6–20 characters.                                                |
-| gender    | No                | `MALE` or `FEMALE`.                                                     |
-| role      | No in current DTO | Enum `USER` or `ADMIN`; frontend must NOT send this. See security note. |
+| Field | Required | Validation |
+| --- | --- | --- |
+| `firstName` | Yes | String, 2–20 characters |
+| `lastName` | Yes | String, 2–20 characters |
+| `email` | Yes | Valid email; trimmed and lowercased |
+| `password` | Yes | String, 6–20 characters |
+| `gender` | No | `MALE` or `FEMALE` |
 
-### Behavior
+The backend assigns `role: USER`; do not send a `role` field. Because non-whitelisted properties are rejected, a supplied role is invalid.
 
-- Checks whether the email already exists.
-- Hashes a generated OTP and stores its expiry (5 minutes).
-- Creates the user.
-- Sends verification email.
-- Password hashing is handled by the user model/schema logic, not by the frontend.
+Behavior:
+1. Checks whether the email is already registered.
+2. Generates a six-digit OTP and stores its hash.
+3. Sets the verification OTP expiry to five minutes.
+4. Creates the user; the password is hashed by the Mongoose pre-save hook.
+5. Calls the mail service to send the OTP.
 
-### Response Payload
-
-Controller returns:
+Illustrative response (controller returns `message` and `data`):
 
 ```json
 {
   "success": true,
+  "statusCode": 201,
   "message": "Account created successfully",
   "data": {
     "_id": "USER_ID",
     "firstName": "Wagih",
     "lastName": "Ahmed",
-    "email": "user@example.com"
+    "email": "user@example.com",
+    "role": "USER"
   }
 }
 ```
 
-The global interceptor may wrap this payload in another `data` object. User fields shown are illustrative; actual user serialization follows the User schema.
+Errors: 400 for an existing email or DTO validation failure.
 
-### Errors
+**Mail note:** the current MailService catches and logs SMTP errors instead of rethrowing them. Therefore, a successful signup response does not by itself prove that the email reached the recipient. The user record remains unverified and can request another OTP.
 
-- `400`: duplicate email or DTO validation failure (service currently throws a generic Error for duplicate email; exact HTTP mapping should be checked).
-- Validation errors for invalid names, email, password, gender, or unknown fields.
+### 3.2 Verify email
 
-## 2.2 Verify Email
+`PATCH /auth/verify-email` — **Public**
 
-**PATCH** `{{BASE_URL}}/auth/verify-email`
-**Auth:** Public
-**Content-Type:** `application/json`
-
-### Request Body
+Request:
 
 ```json
 {
@@ -202,20 +320,14 @@ The global interceptor may wrap this payload in another `data` object. User fiel
 }
 ```
 
-| Field           | Required | Rules / notes                        |
-| --------------- | -------- | ------------------------------------ |
-| email           | Yes      | Valid email; trimmed and lowercased. |
-| confirmEmailOTP | Yes      | Non-empty string OTP.                |
+| Field | Required | Validation |
+| --- | --- | --- |
+| `email` | Yes | Valid email; trimmed and lowercased |
+| `confirmEmailOTP` | Yes | Non-empty string |
 
-### Behavior
+The service checks the user, verification status, OTP hash, and five-minute expiry. On success it sets `confirmEmail` and clears the verification OTP fields.
 
-- Finds the account by email.
-- Rejects an already verified account.
-- Checks OTP presence and expiry.
-- Compares the submitted OTP with the stored hash.
-- On success, sets `confirmEmail` and clears OTP and expiry fields.
-
-### Response
+Response data:
 
 ```json
 {
@@ -223,18 +335,13 @@ The global interceptor may wrap this payload in another `data` object. User fiel
 }
 ```
 
-### Errors
+Errors: 400 for unknown email/invalid OTP, already verified email, missing OTP, or expired OTP.
 
-- `404`: account not found.
-- `400`: email already verified, OTP missing, OTP expiry missing, OTP expired, or invalid OTP.
+### 3.3 Resend verification OTP
 
-## 2.3 Resend Verification OTP
+`PATCH /auth/resend-otp` — **Public**
 
-**PATCH** `{{BASE_URL}}/auth/resend-otp`
-**Auth:** Public
-**Content-Type:** `application/json`
-
-### Request Body
+Request:
 
 ```json
 {
@@ -242,41 +349,25 @@ The global interceptor may wrap this payload in another `data` object. User fiel
 }
 ```
 
-| Field | Required | Rules / notes                        |
-| ----- | -------- | ------------------------------------ |
-| email | Yes      | Valid email; trimmed and lowercased. |
+The service finds an unverified account, creates a new OTP, sets a five-minute expiry, saves it, and calls the mail service.
 
-### Behavior
-
-- Finds the account.
-- Generates and hashes a new OTP.
-- Sets the new OTP expiry to **1 minute** in the current service.
-- Sends the new OTP by email.
-
-### Response
-
-Current service returns:
+Response data:
 
 ```json
 {
-  "message": "Email verified successfully"
+  "message": "Verification OTP sent successfully"
 }
 ```
 
-**Implementation note:** This message is misleading for a resend operation; the code currently returns this exact text. Frontend should treat successful HTTP completion as OTP resend, not as email verification.
+Errors: 400 if the account is not found or the email is already verified.
 
-### Errors
+**Implementation note:** there is no application-level resend rate limiter in the current controller/service.
 
-- `404`: account not found.
-- DTO validation errors.
+### 3.4 Login with email and password
 
-## 2.4 Login
+`POST /auth/login` — **Public**, returns HTTP 200.
 
-**POST** `{{BASE_URL}}/auth/login`
-**Auth:** Public
-**Content-Type:** `application/json`
-
-### Request Body
+Request:
 
 ```json
 {
@@ -285,48 +376,233 @@ Current service returns:
 }
 ```
 
-| Field    | Required | Rules / notes                        |
-| -------- | -------- | ------------------------------------ |
-| email    | Yes      | Valid email; trimmed and lowercased. |
-| password | Yes      | String, 6–20 characters.             |
+| Field | Required | Validation |
+| --- | --- | --- |
+| `email` | Yes | Valid email; trimmed and lowercased |
+| `password` | Yes | String, 6–20 characters |
 
-### Behavior
+The service requires a verified account, compares the password hash, creates a new device session, and generates access and refresh tokens. The refresh token is stored in an HttpOnly cookie; it is not returned in the JSON body.
 
-- Finds a user whose email is verified.
-- Compares password with stored hash.
-- Generates access and refresh tokens.
-
-### Response
-
-```json
-{
-  "message": "Login successful",
-  "accessToken": "<ACCESS_TOKEN>",
-  "refreshToken": "<REFRESH_TOKEN>"
-}
-```
-
-### Errors
-
-- `404`: user not found or email not verified (current service uses this response).
-- `400`: invalid email or password.
-- DTO validation errors.
-
-## 2.5 Get Current Profile
-
-**GET** `{{BASE_URL}}/auth/profile`
-**Auth:** Authenticated
-**Body:** None
-
-### Behavior
-
-Returns the current authenticated user attached by `AuthGuard`. The guard selects out password, OTP hash, and OTP expiry fields.
-
-### Response Payload
+Illustrative response:
 
 ```json
 {
   "success": true,
+  "statusCode": 200,
+  "message": "Login successful",
+  "data": {
+    "accessToken": "<ACCESS_TOKEN>"
+  }
+}
+```
+
+Also received in the response headers: a `Set-Cookie` header for `refreshToken`.
+
+Errors: 400 for invalid credentials; 404 when no matching verified user is found; DTO validation errors.
+
+### 3.5 Google login
+
+`POST /auth/google` — **Public**, returns HTTP 200.
+
+Request:
+
+```json
+{
+  "idToken": "<GOOGLE_ID_TOKEN>"
+}
+```
+
+| Field | Required | Validation |
+| --- | --- | --- |
+| `idToken` | Yes | String, non-empty, maximum 5000 characters |
+
+The backend verifies the Google ID token against `GOOGLE_CLIENT_ID`, requires a verified Google email, and then:
+- signs in an existing account linked to that Google ID;
+- links Google to an existing verified account with the same email when allowed; or
+- creates a new Google account.
+
+A new application session is created and the refresh token is set as the HttpOnly cookie.
+
+Response:
+
+```json
+{
+  "success": true,
+  "statusCode": 200,
+  "message": "Google login successful",
+  "data": {
+    "accessToken": "<ACCESS_TOKEN>"
+  }
+}
+```
+
+Errors: 401 for an invalid/expired Google ID token, unverified Google email, or account-linking conflicts.
+
+### 3.6 Refresh access token
+
+`POST /auth/refresh-token` — **Refresh cookie required**, returns HTTP 200.
+
+No JSON body is required. Send the `refreshToken` cookie.
+
+The service verifies the refresh JWT and its session, checks the stored refresh-token hash and expiration, then rotates the refresh token. The new refresh token replaces the cookie; the new access token is returned in JSON.
+
+Response:
+
+```json
+{
+  "success": true,
+  "statusCode": 200,
+  "message": "Token refreshed successfully",
+  "data": {
+    "accessToken": "<NEW_ACCESS_TOKEN>"
+  }
+}
+```
+
+Errors: 401 if the cookie is missing, invalid, expired, revoked, or reused. A refresh-token reuse attempt revokes the associated session.
+
+### 3.7 Logout current device
+
+`POST /auth/logout` — **Refresh cookie optional**, returns HTTP 200.
+
+No JSON body is required. The endpoint always clears the browser cookie. If a refresh cookie is present, the associated session is removed.
+
+Response data:
+
+```json
+{
+  "message": "Logged out successfully"
+}
+```
+
+If a cookie is present but invalid/expired, the refresh-token verification can return 401.
+
+### 3.8 List active sessions
+
+`GET /auth/sessions` — **Authenticated**
+
+Returns the current user's sessions whose refresh-session expiration is still in the future. Token hashes are not exposed.
+
+Response data contains an array similar to:
+
+```json
+[
+  {
+    "sessionId": "SESSION_UUID",
+    "userAgent": "Browser user agent",
+    "ipAddress": "127.0.0.1",
+    "createdAt": "2026-01-01T10:00:00.000Z",
+    "expiresAt": "2026-01-08T10:00:00.000Z",
+    "lastUsedAt": "2026-01-01T10:00:00.000Z"
+  }
+]
+```
+
+The controller wraps it with the message `Sessions fetched successfully`.
+
+### 3.9 Logout a specific device
+
+`DELETE /auth/sessions/:sessionId` — **Authenticated**, returns HTTP 200.
+
+Example:
+
+```http
+DELETE {{BASE_URL}}/auth/sessions/SESSION_UUID
+Authorization: Bearer <ACCESS_TOKEN>
+```
+
+Removes the matching session belonging to the authenticated user. If the selected session is the current session, the current refresh cookie is also cleared.
+
+Response data:
+
+```json
+{
+  "message": "Device logged out successfully"
+}
+```
+
+Errors: 400 if the session does not exist or was already revoked; 401 if the access session is invalid.
+
+### 3.10 Logout all devices
+
+`POST /auth/logout-all` — **Authenticated**, returns HTTP 200.
+
+No body is required. Clears all stored sessions for the current user and clears the current browser's refresh cookie.
+
+Response data:
+
+```json
+{
+  "message": "Logged out from all devices successfully"
+}
+```
+
+### 3.11 Forgot password
+
+`POST /auth/forgot-password` — **Public**, returns HTTP 200.
+
+Request:
+
+```json
+{
+  "email": "user@example.com"
+}
+```
+
+For a verified account, generates a password-reset OTP, stores its hash, sets a ten-minute expiry, and asks the mail service to send it. The response message is intentionally generic whether or not the account exists.
+
+Response data:
+
+```json
+{
+  "message": "If an account exists with this email, a reset code has been sent"
+}
+```
+
+### 3.12 Reset password
+
+`POST /auth/reset-password` — **Public**, returns HTTP 200.
+
+Request:
+
+```json
+{
+  "email": "user@example.com",
+  "otp": "123456",
+  "newPassword": "newSecret123"
+}
+```
+
+| Field | Required | Validation |
+| --- | --- | --- |
+| `email` | Yes | Valid email; trimmed and lowercased |
+| `otp` | Yes | Exactly 6 characters |
+| `newPassword` | Yes | String, 6–20 characters |
+
+On success, the password is updated and hashed by the Mongoose hook, the reset OTP is cleared, and **all existing sessions are revoked**. The refresh cookie is cleared.
+
+Response data:
+
+```json
+{
+  "message": "Password reset successfully. Please login again."
+}
+```
+
+Errors: 400 for missing, invalid, or expired reset OTP.
+
+### 3.13 Get current profile
+
+`GET /auth/profile` — **Authenticated**
+
+No request body. Returns the authenticated user attached by the required AuthGuard. Password, OTP hashes, and session token hashes are excluded by the guard's query selection.
+
+Response envelope includes:
+
+```json
+{
+  "success": true,
+  "statusCode": 200,
   "message": "Profile fetched successfully",
   "data": {
     "_id": "USER_ID",
@@ -338,683 +614,304 @@ Returns the current authenticated user attached by `AuthGuard`. The guard select
 }
 ```
 
-### Errors
+### 3.14 Upload profile picture
 
-- `401`: missing, malformed, expired, or invalid token; user not found; token role mismatch.
+`PATCH /auth/profile-pic` — **Authenticated**
 
-## 2.6 Upload / Update Profile Picture
-
-**PATCH** `{{BASE_URL}}/auth/profile-pic`
-**Auth:** Authenticated
 **Content-Type:** `multipart/form-data`
 
-### Form Data
+| Field | Required | Description |
+| --- | --- | --- |
+| `file` | Yes | One supported image, max 5 MB |
 
-| Field | Required | Rules / notes                                |
-| ----- | -------- | -------------------------------------------- |
-| file  | Expected | One image file; jpg/jpeg/png/webp; max 5 MB. |
+Uploads/replaces the profile picture in Cloudinary and saves the image metadata on the user.
 
-### Behavior
+Response includes `message: "Profile image updated successfully"` and the updated user in `data`.
 
-- Uses the authenticated user's ID.
-- Uploads/replaces the profile picture in Cloudinary.
-- Saves the returned image metadata on the user.
-
-### Response Payload
-
-```json
-{
-  "success": true,
-  "message": "Profile image updated successfully",
-  "user": {
-    "_id": "USER_ID",
-    "profilePic": {
-      "secure_url": "https://...",
-      "public_id": "..."
-    }
-  }
-}
-```
-
-### Errors
-
-- `401`: unauthorized.
-- Upload/file validation or Cloudinary errors.
-- **Implementation note:** Controller does not explicitly check that `file` exists before calling the service; frontend must send it.
-
-### Auth Module Notes
-
-- The inspected controller has no refresh-token, logout, forgot-password, or reset-password route.
-- Signup DTO currently permits an optional `role` field. This is a security concern: backend should assign `USER` server-side and never trust a client-supplied role. Frontend must omit `role`.
+Errors: 400 if no image is provided or file validation fails; 401 if the user is unavailable/unauthenticated; Cloudinary errors may also fail the request.
 
 ---
 
-# 3. Category Module
+## 4. Category module
 
-Base path: `{{BASE_URL}}/category`
+Base path: `{{BASE_URL}}/category`.
 
-## 3.1 Create Category
+### 4.1 Create category
 
-**POST** `{{BASE_URL}}/category/create-category`
-**Auth:** ADMIN
+`POST /category/create-category` — **ADMIN**
+
 **Content-Type:** `multipart/form-data`
 
-### Form Data
+| Field | Required | Validation |
+| --- | --- | --- |
+| `name` | Yes | String, 2–20 characters |
+| `file` | Yes | Category logo; supported image, max 5 MB |
 
-| Field | Required | Rules / notes                                     |
-| ----- | -------- | ------------------------------------------------- |
-| name  | Yes      | String, 2–20 characters; trimmed.                 |
-| file  | Yes      | Category logo image; jpg/jpeg/png/webp; max 5 MB. |
+Example form fields:
 
-### Behavior
-
-- Checks that image file exists.
-- Uploads logo to Cloudinary folder `ecommerce/categories`.
-- Creates category with `createdBy` from authenticated admin.
-- Invalidates category Redis cache namespace.
-
-### Response Payload
-
-```json
-{
-  "success": true,
-  "message": "Category created successfully",
-  "data": {
-    "_id": "CATEGORY_ID",
-    "name": "Electronics",
-    "logo": {
-      "secure_url": "https://...",
-      "public_id": "..."
-    }
-  }
-}
+```text
+name: Electronics
+file: <image file>
 ```
 
-### Errors
+The image is uploaded to Cloudinary. The authenticated admin is saved as `createdBy`. The category cache is invalidated after successful creation.
 
-- `401`: missing/invalid token.
-- `403`: non-admin.
-- `400`: image missing or invalid file.
-- Database/Cloudinary errors.
+Response envelope has `message: "Category created successfully"` and the created category in `data`.
 
-## 3.2 Get All Categories
+### 4.2 List categories
 
-**GET** `{{BASE_URL}}/category`
-**Auth:** Optional Auth
-**Body:** None
+`GET /category?page=1&limit=10` — **Optional Auth**
 
-### Behavior
+| Query | Default | Validation |
+| --- | --- | --- |
+| `page` | 1 | Integer, minimum 1 |
+| `limit` | 10 | Integer, 1–100 |
 
-- Returns all categories.
-- Guest and USER responses may be cached in Redis for 300 seconds.
-- ADMIN bypasses Redis cache.
-- Cache is invalidated by category create/update/delete.
+Returns categories sorted newest first, plus pagination metadata.
 
-### Response
+### 4.3 Get category
 
-Array of category documents. Example:
+`GET /category/:id` — **Optional Auth**
 
-```json
-[
-  {
-    "_id": "CATEGORY_ID",
-    "name": "Electronics",
-    "logo": {
-      "secure_url": "https://...",
-      "public_id": "..."
-    }
-  }
-]
-```
+Returns one category. Invalid MongoDB ObjectId returns 400; missing category returns 404.
 
-### Errors
+### 4.4 Update category
 
-- If Authorization is supplied but malformed/invalid: `401`.
+`PATCH /category/update-category/:id` — **ADMIN**
 
-## 3.3 Get Category By ID
-
-**GET** `{{BASE_URL}}/category/:id`
-**Auth:** Optional Auth
-**Path Parameters:** `id` — category MongoDB ID.
-
-### Behavior
-
-Calls `findById(id)` and returns the matching category. Current service does not explicitly throw NotFound when category is absent; a missing record may return `null`.
-
-### Response
-
-```json
-{
-  "_id": "CATEGORY_ID",
-  "name": "Electronics",
-  "logo": {
-    "secure_url": "https://...",
-    "public_id": "..."
-  }
-}
-```
-
-### Errors
-
-- `401`: supplied token invalid.
-- Invalid/missing IDs are not explicitly validated in this service method; observe actual Mongoose behavior.
-
-## 3.4 Update Category
-
-**PATCH** `{{BASE_URL}}/category/update-category/:id`
-**Auth:** ADMIN
 **Content-Type:** `multipart/form-data`
 
-### Form Data
+| Field | Required | Validation |
+| --- | --- | --- |
+| `name` | No | String, 2–20 characters |
+| `file` | No | Replacement logo; supported image, max 5 MB |
 
-| Field | Required | Rules / notes                                       |
-| ----- | -------- | --------------------------------------------------- |
-| name  | No       | String, 2–20 characters if supplied.                |
-| file  | No       | Replacement category logo; same image restrictions. |
+Only provided fields are changed. The category cache is invalidated after a successful update.
 
-### Behavior
+### 4.5 Delete category
 
-- Finds category; throws if not found.
-- If `file` is supplied, replaces logo in Cloudinary.
-- Updates supplied text fields only.
-- Saves category and invalidates category cache.
+`DELETE /category/delete-category/:id` — **ADMIN**
 
-### Response Payload
-
-```json
-{
-  "success": true,
-  "message": "Category updated successfully",
-  "data": {
-    "_id": "CATEGORY_ID",
-    "name": "Updated name"
-  }
-}
-```
-
-### Errors
-
-- `401`: unauthorized.
-- `403`: non-admin.
-- `404`: category not found.
-- Validation, upload, or database errors.
-
-## 3.5 Delete Category
-
-**DELETE** `{{BASE_URL}}/category/delete-category/:id`
-**Auth:** ADMIN
-**Body:** None
-
-### Behavior
-
-- Finds category.
-- Deletes its Cloudinary logo if it has `public_id`.
-- Deletes category from MongoDB.
-- Invalidates category cache.
-
-### Response
-
-```json
-{
-  "success": true,
-  "message": "Category deleted successfully"
-}
-```
-
-### Errors
-
-- `401`: unauthorized.
-- `403`: non-admin.
-- `404`: category not found.
-- Cloudinary/database errors.
+Deletes the category document and its Cloudinary logo, then invalidates the category cache. Returns a success message and the deleted category in `data`.
 
 ---
 
-# 4. Brand Module
+## 5. Brand module
 
-Base path: `{{BASE_URL}}/brand`
+Base path: `{{BASE_URL}}/brand`.
 
-## 4.1 Create Brand
+### 5.1 Create brand
 
-**POST** `{{BASE_URL}}/brand/create-brand`
-**Auth:** ADMIN
+`POST /brand/create-brand` — **ADMIN**
+
 **Content-Type:** `multipart/form-data`
 
-### Form Data
+| Field | Required | Validation |
+| --- | --- | --- |
+| `name` | Yes | String, 2–20 characters |
+| `categories` | Yes | Non-empty array of MongoDB category IDs |
+| `file` | Yes | Brand logo; supported image, max 5 MB |
 
-| Field      | Required | Rules / notes                                                                             |
-| ---------- | -------- | ----------------------------------------------------------------------------------------- |
-| name       | Yes      | String, 2–20 characters; trimmed.                                                         |
-| categories | Yes      | Non-empty array of category Mongo IDs. In multipart send JSON text, e.g. `["ID1","ID2"]`. |
-| file       | Yes      | Brand logo; jpg/jpeg/png/webp; max 5 MB.                                                  |
+The multipart `categories` value must be JSON text, for example:
 
-### Behavior
-
-- Requires an image.
-- Uploads logo to `ecommerce/brands`.
-- Checks that all supplied category IDs exist.
-- Creates brand with `createdBy` from authenticated admin.
-- Populates `categories` before returning.
-- Invalidates brand cache.
-
-### Response Payload
-
-```json
-{
-  "success": true,
-  "message": "Brand created successfully",
-  "data": {
-    "_id": "BRAND_ID",
-    "name": "Brand name",
-    "logo": {
-      "secure_url": "https://...",
-      "public_id": "..."
-    },
-    "categories": []
-  }
-}
+```text
+["65f000000000000000000001","65f000000000000000000002"]
 ```
 
-### Errors
+All referenced categories must exist. The logo is uploaded to Cloudinary. The authenticated admin is stored as `createdBy`.
 
-- `401`: unauthorized.
-- `403`: non-admin.
-- `400`: image missing, category IDs invalid/nonexistent, or DTO validation failure.
-- Upload/database errors.
+### 5.2 List brands
 
-## 4.2 Get All Brands
+`GET /brand?page=1&limit=10` — **Optional Auth**
 
-**GET** `{{BASE_URL}}/brand`
-**Auth:** Optional Auth
-**Body:** None
+Returns paginated brands and populates their `categories` relation.
 
-### Behavior
+### 5.3 Get brand
 
-Returns all brands with `categories` populated. Guest/USER cache TTL is 300 seconds; ADMIN bypasses cache.
+`GET /brand/:id` — **Optional Auth**
 
-### Response
+Returns a brand with populated categories. The current service directly performs `findById(id)`; invalid IDs or missing records may result in an empty/null result or a Mongoose cast error depending on the supplied value.
 
-```json
-[
-  {
-    "_id": "BRAND_ID",
-    "name": "Brand name",
-    "categories": []
-  }
-]
-```
+### 5.4 Update brand
 
-### Errors
+`PATCH /brand/update-brand/:id` — **ADMIN**
 
-- `401` only when an included optional token is invalid.
-
-## 4.3 Get Brand By ID
-
-**GET** `{{BASE_URL}}/brand/:id`
-**Auth:** Optional Auth
-**Path:** `id` — brand MongoDB ID.
-
-### Behavior
-
-Returns one brand with populated categories. The current service does not explicitly throw NotFound for a missing brand; it may return `null`. Guest/USER cache TTL is 300 seconds.
-
-### Response
-
-```json
-{
-  "_id": "BRAND_ID",
-  "name": "Brand name",
-  "categories": []
-}
-```
-
-### Errors
-
-- `401`: supplied token invalid.
-- Invalid ID behavior depends on Mongoose casting; no explicit service validation is present.
-
-## 4.4 Update Brand
-
-**PATCH** `{{BASE_URL}}/brand/update-brand/:id`
-**Auth:** ADMIN
 **Content-Type:** `multipart/form-data`
 
-### Form Data
+All fields are optional:
 
-| Field      | Required | Rules / notes                                                                |
-| ---------- | -------- | ---------------------------------------------------------------------------- |
-| name       | No       | String, 2–20 characters.                                                     |
-| categories | No       | Non-empty array of existing category IDs, encoded as JSON text in multipart. |
-| file       | No       | Replacement logo image.                                                      |
+| Field | Validation |
+| --- | --- |
+| `name` | String, 2–20 characters |
+| `categories` | Non-empty JSON array of existing category IDs |
+| `file` | Replacement image, max 5 MB |
 
-### Behavior
+Updates the supplied values and populates categories in the returned brand.
 
-- Finds brand.
-- If categories are supplied, validates all category IDs and replaces category references.
-- Updates name only if supplied.
-- Replaces logo only if a new file is supplied.
-- Saves and populates categories.
-- Invalidates brand cache.
+### 5.5 Delete brand
 
-### Response
+`DELETE /brand/delete-brand/:id` — **ADMIN**
 
-Updated brand document with populated categories.
-
-### Errors
-
-- `401`: unauthorized.
-- `403`: non-admin.
-- `404`: brand not found.
-- `400`: one or more categories do not exist / validation errors.
-- Upload/database errors.
-
-## 4.5 Delete Brand
-
-**DELETE** `{{BASE_URL}}/brand/delete-brand/:id`
-**Auth:** ADMIN
-**Body:** None
-
-### Behavior
-
-Finds brand, deletes logo from Cloudinary if present, deletes brand from MongoDB, invalidates brand cache.
-
-### Response
-
-```json
-{
-  "success": true,
-  "message": "Brand deleted successfully"
-}
-```
-
-### Errors
-
-- `401`: unauthorized.
-- `403`: non-admin.
-- `404`: brand not found.
+Deletes the Cloudinary logo and brand document. Returns the controller's success message and deleted brand in `data`.
 
 ---
 
-# 5. Product Module
+## 6. Product module
 
-Base path: `{{BASE_URL}}/product`
+Base path: `{{BASE_URL}}/product`.
 
-## 5.1 Create Product
+### 6.1 Create product
 
-**POST** `{{BASE_URL}}/product/create-product`
-**Auth:** ADMIN
+`POST /product/create-product` — **ADMIN**
+
 **Content-Type:** `multipart/form-data`
 
-### Form Data
+| Field | Required | Validation |
+| --- | --- | --- |
+| `name` | Yes | String, 2–100 characters |
+| `description` | Yes | String, 10–500 characters |
+| `price` | Yes | Number, minimum 0 |
+| `stock` | Yes | Number, minimum 0 |
+| `discount` | Yes | Number, 0–100 |
+| `category` | Yes | Existing category MongoDB ID |
+| `brand` | Yes | Existing brand MongoDB ID |
+| `images` | Yes | 1–5 supported image files, each max 5 MB |
 
-| Field       | Required   | Rules / notes                                 |
-| ----------- | ---------- | --------------------------------------------- |
-| name        | Yes        | String, 2–100 characters; trimmed.            |
-| description | Yes        | String, 10–500 characters; trimmed.           |
-| price       | Yes        | Number >= 0.                                  |
-| stock       | Yes        | Number >= 0.                                  |
-| discount    | Yes in DTO | Number from 0 to 100.                         |
-| category    | Yes        | Existing category Mongo ID.                   |
-| brand       | Yes        | Existing brand Mongo ID.                      |
-| images      | Yes        | 1–5 image files, field name exactly `images`. |
+Example text fields:
 
-### Behavior
+```text
+name: Wireless Headphones
+description: Over-ear Bluetooth headphones with noise isolation.
+price: 1200
+stock: 25
+discount: 10
+category: 65f000000000000000000001
+brand: 65f000000000000000000002
+images: <image 1>
+images: <image 2>
+```
 
-- Requires at least one image.
-- Checks category and brand existence.
-- Creates a product ObjectId and uploads images to `ecommerce/products/<productId>`.
-- Creates product with admin `createdBy`.
-- Populates category and brand.
-- Invalidates product cache.
+The service checks category and brand existence, uploads all images to the product's Cloudinary folder, creates the product, and populates category/brand. The products cache is invalidated.
 
-### Response Payload
+### 6.2 List products
+
+`GET /product` — **Optional Auth**
+
+Supported query parameters:
+
+| Query | Default | Validation / behavior |
+| --- | --- | --- |
+| `page` | 1 | Integer, minimum 1 |
+| `limit` | 10 | Integer, 1–100 |
+| `search` | — | String; searches product name |
+| `category` | — | MongoDB ObjectId |
+| `brand` | — | MongoDB ObjectId |
+| `minPrice` | — | Number, minimum 0 |
+| `maxPrice` | — | Number, minimum 0 |
+| `sortBy` | `createdAt` | `price`, `createdAt`, or `name` |
+| `sortOrder` | `desc` | `asc` or `desc` |
+| `inStock` | — | Boolean; accepts `true` or `false` |
+
+Example:
+
+```http
+GET {{BASE_URL}}/product?page=1&limit=12&search=headphones&minPrice=500&maxPrice=3000&sortBy=price&sortOrder=asc&inStock=true
+```
+
+The service filters products, populates category and brand, sorts with `_id` as a deterministic secondary sort, and returns:
 
 ```json
 {
   "success": true,
-  "message": "Product created successfully",
-  "data": {
-    "_id": "PRODUCT_ID",
-    "name": "Product name",
-    "description": "Product description",
-    "price": 1000,
-    "stock": 10,
-    "discount": 10,
-    "images": [],
-    "category": {},
-    "brand": {}
+  "statusCode": 200,
+  "data": [],
+  "pagination": {
+    "total": 0,
+    "page": 1,
+    "limit": 12,
+    "totalPages": 0
   }
 }
 ```
 
-### Errors
+If `minPrice` is greater than `maxPrice`, the API returns 400.
 
-- `401`: unauthorized.
-- `403`: non-admin.
-- `400`: no images, category not found, brand not found, invalid field values/files.
-- Database/Cloudinary errors.
+### 6.3 Get product
 
-## 5.2 Get All Products
+`GET /product/:id` — **Optional Auth**
 
-**GET** `{{BASE_URL}}/product`
-**Auth:** Optional Auth
-**Body:** None
+Returns one product populated with category and brand. Invalid ObjectId returns 400; missing product returns 404.
 
-### Behavior
+### 6.4 Update product
 
-Returns all products populated with `category` and `brand`. Guest/USER cache TTL is 300 seconds; ADMIN bypasses cache.
+`PATCH /product/update-product/:id` — **ADMIN**
 
-### Response
-
-```json
-[
-  {
-    "_id": "PRODUCT_ID",
-    "name": "Product name",
-    "price": 1000,
-    "stock": 10,
-    "discount": 10,
-    "images": [],
-    "category": {},
-    "brand": {}
-  }
-]
-```
-
-### Query Parameters
-
-No pagination, search, sort, or filter query DTO is currently wired to this route.
-
-### Errors
-
-- `401`: supplied optional token invalid.
-
-## 5.3 Get Product By ID
-
-**GET** `{{BASE_URL}}/product/:id`
-**Auth:** Optional Auth
-**Path:** `id` — product MongoDB ID.
-
-### Behavior
-
-- Validates MongoDB ObjectId.
-- Finds product and populates category and brand.
-- Guest/USER cache TTL is 300 seconds.
-
-### Response
-
-Single populated product document.
-
-### Errors
-
-- `400`: invalid product ID.
-- `404`: product not found.
-- `401`: supplied optional token invalid.
-
-## 5.4 Update Product
-
-**PATCH** `{{BASE_URL}}/product/update-product/:id`
-**Auth:** ADMIN
 **Content-Type:** `multipart/form-data`
 
-### Form Data
+All text fields are optional and follow the same validation as product creation. `images` is optional; when new images are sent, the service uploads the new images and replaces the previous image array. When no images are sent, existing images are retained.
 
-| Field       | Required | Rules / notes                                    |
-| ----------- | -------- | ------------------------------------------------ |
-| name        | No       | String, 2–100 characters.                        |
-| description | No       | String, 10–500 characters.                       |
-| price       | No       | Number >= 0.                                     |
-| stock       | No       | Number >= 0.                                     |
-| discount    | No       | Number 0–100.                                    |
-| category    | No       | Existing category Mongo ID.                      |
-| brand       | No       | Existing brand Mongo ID.                         |
-| images      | No       | Up to 5 replacement images, field name `images`. |
+| Field | Validation |
+| --- | --- |
+| `name` | String, 2–100 characters |
+| `description` | String, 10–500 characters |
+| `price` | Number, minimum 0 |
+| `stock` | Number, minimum 0 |
+| `discount` | Number, 0–100 |
+| `category` | Existing category MongoDB ID |
+| `brand` | Existing brand MongoDB ID |
+| `images` | Up to 5 images, max 5 MB each |
 
-### Behavior
+Product cache is invalidated after successful update.
 
-- Validates product ID and product existence.
-- Validates category/brand if supplied.
-- Updates only fields sent.
-- If no new images are uploaded, existing images are retained.
-- If new images are supplied, uploads them to the product folder, saves product, then deletes old Cloudinary images.
-- Populates category and brand.
-- Invalidates product cache.
+### 6.5 Delete product
 
-### Response Payload
+`DELETE /product/delete-product/:id` — **ADMIN**
 
-```json
-{
-  "success": true,
-  "message": "Product updated successfully",
-  "data": {
-    "_id": "PRODUCT_ID",
-    "name": "Updated product"
-  }
-}
-```
-
-### Errors
-
-- `400`: invalid product ID, invalid values, category/brand validation.
-- `401`: unauthorized.
-- `403`: non-admin.
-- `404`: product/category/brand not found.
-- Upload/database errors.
-
-## 5.5 Delete Product
-
-**DELETE** `{{BASE_URL}}/product/delete-product/:id`
-**Auth:** ADMIN
-**Body:** None
-
-### Behavior
-
-Validates ID, finds product, deletes associated Cloudinary images, deletes product, and invalidates product cache.
-
-### Response
-
-```json
-{
-  "success": true,
-  "message": "Product deleted successfully",
-  "data": {}
-}
-```
-
-`data` represents the service deletion result; exact value follows the implementation.
-
-### Errors
-
-- `400`: invalid product ID.
-- `401`: unauthorized.
-- `403`: non-admin.
-- `404`: product not found.
-- Cloudinary/database errors.
+Deletes the product document, its stored Cloudinary images, and its product Cloudinary folder. Product cache is invalidated after the service succeeds. The response includes a message and deleted product document in `data`.
 
 ---
 
-# 6. Cart Module
+## 7. Cart module
 
-Base path: `{{BASE_URL}}/cart`
-All routes use `AuthGuard`; cart operations are scoped to the authenticated user. No user ID should be sent by the frontend.
+Base path: `{{BASE_URL}}/cart`. Every cart endpoint requires authentication.
 
-## 6.1 Add Item To Cart
+### 7.1 Add item
 
-**POST** `{{BASE_URL}}/cart/add-to-cart`
-**Auth:** Authenticated
-**Content-Type:** `application/json`
+`POST /cart/add-to-cart` — **Authenticated**
 
-### Request Body
+Request:
 
 ```json
 {
-  "productId": "PRODUCT_ID",
+  "productId": "65f000000000000000000001",
   "quantity": 2
 }
 ```
 
-| Field     | Required | Rules / notes             |
-| --------- | -------- | ------------------------- |
-| productId | Yes      | Valid MongoDB Product ID. |
-| quantity  | Yes      | Integer >= 1.             |
+| Field | Required | Validation |
+| --- | --- | --- |
+| `productId` | Yes | MongoDB ObjectId |
+| `quantity` | Yes | Integer, minimum 1 |
 
-### Behavior
+The service checks product existence and stock. If the item already exists, the requested quantity is added to the existing quantity and the combined amount is checked against stock. New items store the current discounted unit price.
 
-- Finds product.
-- Checks requested quantity against available stock.
-- Finds or creates the user's cart.
-- If product is already in cart, adds quantity to current quantity and checks combined quantity against stock.
-- If new item, calculates discounted unit price using the product's current discount.
-- Recalculates cart totals and coupon discount.
-- Saves cart and populates `items.product` and `appliedCoupon`.
+Returns the updated cart, with product and applied coupon relations populated.
 
-### Response
+### 7.2 Get cart
 
-Cart document containing items, totalPrice, discountAmount, finalTotal, and appliedCoupon.
+`GET /cart` — **Authenticated**
 
-### Errors
+No body. Creates an empty cart if one does not exist. Recalculates line subtotals and cart totals, revalidates an applied coupon, saves the cart, and populates products/coupon.
 
-- `401`: missing/invalid token.
-- `404`: product not found.
-- `400`: insufficient stock or invalid DTO.
+Cart item fields include `product`, `quantity`, `pricePerUnit`, and `subTotal`. Cart totals include `totalPrice`, `discountAmount`, and `finalTotal`.
 
-## 6.2 Get Current Cart
+**Pricing note:** cart item `pricePerUnit` is stored when an item is first added. The current cart calculation uses this stored value; it does not refresh it from the current Product price. Order creation recalculates prices using current product records, so the final order total can differ from a previously displayed cart total.
 
-**GET** `{{BASE_URL}}/cart`
-**Auth:** Authenticated
-**Body:** None
+### 7.3 Update item quantity
 
-### Behavior
+`PATCH /cart/update-cart/:productId` — **Authenticated**
 
-- Finds the current user's cart.
-- If none exists, creates an empty cart document in memory and saves it.
-- Recalculates totals and validates applied coupon.
-- Populates `items.product` and `appliedCoupon`.
-
-### Response Example
-
-```json
-{
-  "items": [],
-  "totalPrice": 0,
-  "discountAmount": 0,
-  "finalTotal": 0,
-  "appliedCoupon": null
-}
-```
-
-### Errors
-
-- `401`: missing/invalid token.
-- Database/coupon lookup errors.
-
-## 6.3 Update Cart Item Quantity
-
-**PATCH** `{{BASE_URL}}/cart/update-cart/:productId`
-**Auth:** Authenticated
-**Content-Type:** `application/json`
-
-### Request Body
+Request:
 
 ```json
 {
@@ -1022,277 +919,72 @@ Cart document containing items, totalPrice, discountAmount, finalTotal, and appl
 }
 ```
 
-| Field            | Required | Rules / notes       |
-| ---------------- | -------- | ------------------- |
-| productId (path) | Yes      | Product MongoDB ID. |
-| quantity         | Yes      | Integer >= 1.       |
+`quantity` must be an integer of at least 1. The service requires the item to exist in the user's cart, loads the current product, checks current stock, updates quantity, recalculates cart totals, and saves.
 
-### Behavior
+### 7.4 Remove item
 
-- Validates product ID.
-- Finds current user's cart and item.
-- Finds product and checks requested quantity against current stock.
-- Updates quantity, recalculates totals, saves, and populates relations.
+`DELETE /cart/remove-item/:productId` — **Authenticated**
 
-### Errors
-
-- `400`: invalid ID, insufficient stock, invalid quantity.
-- `401`: unauthorized.
-- `404`: cart/product/product-in-cart not found.
-
-## 6.4 Remove Item From Cart
-
-**DELETE** `{{BASE_URL}}/cart/remove-item/:productId`
-**Auth:** Authenticated
-**Body:** None
-
-### Behavior
-
-- Validates product ID.
-- Finds current user's cart.
-- Finds item and removes it.
-- Recalculates totals and saves cart.
-- Populates products and applied coupon.
-
-### Errors
-
-- `400`: invalid product ID.
-- `401`: unauthorized.
-- `404`: cart not found or product not found in cart.
+Removes the matching product from the current user's cart and recalculates totals/coupon values. Invalid product ID returns 400; missing cart/item/product returns 404.
 
 ---
 
-# 7. Review Module
+## 8. Coupon module
 
-Base path: `{{BASE_URL}}/review`
+Base path: `{{BASE_URL}}/coupon`.
 
-## 7.1 Create Review
+### 8.1 Create coupon
 
-**POST** `{{BASE_URL}}/review/create-review`
-**Auth:** Authenticated
+`POST /coupon/create-coupon` — **ADMIN**
+
 **Content-Type:** `application/json`
 
-### Request Body
+Request:
 
 ```json
 {
-  "rating": 5,
-  "comment": "Excellent product",
-  "productId": "PRODUCT_ID"
-}
-```
-
-| Field     | Required | Rules / notes             |
-| --------- | -------- | ------------------------- |
-| rating    | Yes      | Integer from 1 to 5.      |
-| comment   | Yes      | Non-empty string.         |
-| productId | Yes      | Valid MongoDB Product ID. |
-
-### Behavior
-
-- Checks product existence.
-- Checks if current user already reviewed this product.
-- Creates review associated with authenticated user and product.
-- Populates user summary and product.
-
-### Response
-
-Review document with populated `user` (`firstName`, `lastName`, `email`) and `product`.
-
-### Errors
-
-- `401`: unauthorized.
-- `404`: product does not exist.
-- `409`: user already reviewed this product.
-- `400`: DTO validation failure.
-
-## 7.2 Get All Reviews
-
-**GET** `{{BASE_URL}}/review`
-**Auth:** Public
-**Body:** None
-
-### Behavior
-
-Returns all reviews with user summary and product populated.
-
-### Response
-
-Array of review documents.
-
-### Errors
-
-No explicit pagination or query filters are implemented in the controller.
-
-## 7.3 Get Review By ID
-
-**GET** `{{BASE_URL}}/review/:id`
-**Auth:** Public
-**Path:** `id` — review MongoDB ID.
-
-### Behavior
-
-Validates ID, finds review, populates user summary and product.
-
-### Errors
-
-- `400`: invalid review ID.
-- `404`: review not found.
-
-## 7.4 Update Review
-
-**PATCH** `{{BASE_URL}}/review/update-review/:id`
-**Auth:** Authenticated; owner only
-**Content-Type:** `application/json`
-
-### Request Body
-
-```json
-{
-  "rating": 4,
-  "comment": "Updated review text"
-}
-```
-
-| Field     | Required    | Rules / notes                  |
-| --------- | ----------- | ------------------------------ |
-| rating    | No          | If supplied, integer 1–5.      |
-| comment   | No          | If supplied, non-empty string. |
-| productId | Not allowed | Update DTO omits productId.    |
-
-### Behavior
-
-- Validates review ID.
-- Finds review.
-- Checks current user owns review.
-- Updates supplied rating/comment only.
-- Saves and populates user and product.
-
-### Errors
-
-- `400`: invalid review ID or DTO validation failure.
-- `401`: unauthorized.
-- `403`: current user is not review owner.
-- `404`: review not found.
-
-## 7.5 Delete Review
-
-**DELETE** `{{BASE_URL}}/review/delete-review/:id`
-**Auth:** Authenticated; owner only
-**Body:** None
-
-### Behavior
-
-Validates ID, finds review, checks ownership, deletes review.
-
-### Response
-
-```json
-{
-  "success": true,
-  "message": "Review deleted successfully"
-}
-```
-
-### Errors
-
-- `400`: invalid review ID.
-- `401`: unauthorized.
-- `403`: current user is not review owner.
-- `404`: review not found.
-
----
-
-# 8. Coupon Module
-
-Base path: `{{BASE_URL}}/coupon`
-
-## 8.1 Create Coupon
-
-**POST** `{{BASE_URL}}/coupon/create-coupon`
-**Auth:** ADMIN
-**Content-Type:** `application/json`
-
-### Request Body
-
-```json
-{
-  "code": "SAVE10",
+  "code": "WELCOME10",
   "discountPercentage": 10,
   "usageLimit": 100,
-  "startDate": "2026-11-01T00:00:00.000Z",
-  "expiryDate": "2026-12-01T00:00:00.000Z",
+  "startDate": "2026-01-01T00:00:00.000Z",
+  "expiryDate": "2026-12-31T23:59:59.000Z",
   "isActive": true
 }
 ```
 
-| Field              | Required            | Rules / notes                               |
-| ------------------ | ------------------- | ------------------------------------------- |
-| code               | Yes                 | String, 3–30 chars; trimmed and uppercased. |
-| discountPercentage | Yes                 | Integer 1–100.                              |
-| usageLimit         | No                  | Integer >= 1.                               |
-| startDate          | Yes                 | Valid date string.                          |
-| expiryDate         | Yes                 | Valid date string; must be after startDate. |
-| isActive           | No                  | Boolean.                                    |
-| usageCount         | No / server-managed | Do not send; defaults to 0.                 |
-| usedBy             | No / server-managed | Do not send.                                |
-| createdBy          | No / server-managed | Derived from authenticated admin.           |
+| Field | Required | Validation |
+| --- | --- | --- |
+| `code` | Yes | String, 3–30 characters; normalized uppercase |
+| `discountPercentage` | Yes | Integer, 1–100 |
+| `usageLimit` | No | Integer, minimum 1 |
+| `startDate` | Yes | ISO date string |
+| `expiryDate` | Yes | ISO date string; must be later than startDate |
+| `isActive` | No | Boolean; defaults to true |
 
-### Behavior
+The authenticated admin is stored as `createdBy`. Duplicate codes return 409.
 
-- Validates date ordering.
-- Normalizes coupon code.
-- Checks duplicate code.
-- Creates coupon with admin creator ID.
-- Populates creator details.
-- Handles duplicate-key error as conflict.
+### 8.2 Validate coupon against cart
 
-### Response
+`POST /coupon/validate-coupon` — **Authenticated**
 
-Coupon document with `createdBy` populated with creator email and name.
-
-### Errors
-
-- `400`: invalid date ordering or DTO validation failure.
-- `401`: unauthorized.
-- `403`: non-admin.
-- `409`: coupon code already exists.
-
-## 8.2 Validate Coupon
-
-**POST** `{{BASE_URL}}/coupon/validate-coupon`
-**Auth:** Authenticated
-**Content-Type:** `application/json`
-
-### Request Body
+Request:
 
 ```json
 {
-  "code": "SAVE10"
+  "code": "WELCOME10"
 }
 ```
 
-| Field | Required | Rules / notes                                              |
-| ----- | -------- | ---------------------------------------------------------- |
-| code  | Yes      | Non-empty string; normalized uppercase/trimmed in service. |
+The controller reads `code` directly from the request body. The service validates coupon existence, active flag, date range, usage limit, and whether the user has already used it. It requires a non-empty cart and calculates the discount using the cart's stored `totalPrice`.
 
-### Behavior
-
-- Validates user ID and coupon code.
-- Finds coupon.
-- Checks active state, start/expiry dates, usage limit, and whether current user already used it.
-- Requires user's cart to exist and contain items.
-- Calculates discount against cart `totalPrice`.
-- Does not itself apply coupon to cart.
-
-### Response
+Successful response data:
 
 ```json
 {
   "valid": true,
   "message": "Coupon is valid",
   "coupon": {
-    "code": "SAVE10",
+    "code": "WELCOME10",
     "discountPercentage": 10
   },
   "pricing": {
@@ -1303,34 +995,23 @@ Coupon document with `createdBy` populated with creator email and name.
 }
 ```
 
-### Errors
+Because this result has no top-level `data` or `pagination` property before interception, the entire object appears inside the global response envelope's `data`.
 
-- `400`: invalid user ID, missing code, inactive/not-started/expired coupon, usage limit reached, already used, or empty cart.
-- `401`: unauthorized.
-- `404`: coupon not found.
+### 8.3 Apply coupon to cart
 
-## 8.3 Apply Coupon To Cart
+`POST /coupon/apply-coupon` — **Authenticated**
 
-**POST** `{{BASE_URL}}/coupon/apply-coupon`
-**Auth:** Authenticated
-**Content-Type:** `application/json`
-
-### Request Body
+Request:
 
 ```json
 {
-  "code": "SAVE10"
+  "code": "WELCOME10"
 }
 ```
 
-### Behavior
+Validates the coupon, finds the user's cart, stores the applied coupon reference, discount amount, and final total, then saves the cart.
 
-- Calls coupon validation first.
-- Finds user's cart and coupon.
-- Sets `appliedCoupon`, `discountAmount`, and `finalTotal`.
-- Saves cart.
-
-### Response
+Response data contains:
 
 ```json
 {
@@ -1339,27 +1020,13 @@ Coupon document with `createdBy` populated with creator email and name.
 }
 ```
 
-### Errors
+### 8.4 Remove coupon from cart
 
-- Same validation errors as Validate Coupon.
-- `404`: cart or coupon not found.
-- `401`: unauthorized.
+`DELETE /coupon/remove-coupon` — **Authenticated**
 
-## 8.4 Remove Coupon From Cart
+No body. Removes the applied coupon from the current user's cart, sets the discount to zero, and sets final total to cart total.
 
-**DELETE** `{{BASE_URL}}/coupon/remove-coupon`
-**Auth:** Authenticated
-**Body:** None
-
-### Behavior
-
-- Validates authenticated user ID.
-- Finds user's cart.
-- Requires an applied coupon.
-- Clears appliedCoupon and resets discountAmount to 0 and finalTotal to totalPrice.
-- Saves cart.
-
-### Response
+Response data:
 
 ```json
 {
@@ -1368,523 +1035,371 @@ Coupon document with `createdBy` populated with creator email and name.
 }
 ```
 
-### Errors
+### 8.5 List coupons
 
-- `400`: invalid user ID or no coupon applied.
-- `401`: unauthorized.
-- `404`: cart not found.
+`GET /coupon?page=1&limit=10` — **ADMIN**
 
-## 8.5 Get All Coupons
+Returns paginated coupons, populating the creator's email and name.
 
-**GET** `{{BASE_URL}}/coupon`
-**Auth:** ADMIN
-**Body:** None
+### 8.6 Get coupon
 
-### Behavior
+`GET /coupon/:id` — **ADMIN**
 
-Returns all coupons with `createdBy` populated (`email`, `firstName`, `lastName`).
+Returns one coupon and populated creator. Invalid ObjectId returns 400; missing coupon returns 404.
 
-### Response
+### 8.7 Update coupon
 
-Array of coupon documents.
+`PATCH /coupon/update-coupon/:id` — **ADMIN**
 
-### Errors
-
-- `401`: unauthorized.
-- `403`: non-admin.
-
-## 8.6 Get Coupon By ID
-
-**GET** `{{BASE_URL}}/coupon/:id`
-**Auth:** ADMIN
-**Path:** `id` — coupon MongoDB ID.
-
-### Behavior
-
-Validates MongoDB ID, finds coupon, populates creator.
-
-### Errors
-
-- `400`: invalid coupon ID.
-- `401`: unauthorized.
-- `403`: non-admin.
-- `404`: coupon not found.
-
-## 8.7 Update Coupon
-
-**PATCH** `{{BASE_URL}}/coupon/update-coupon/:id`
-**Auth:** ADMIN
 **Content-Type:** `application/json`
 
-### Request Body
+All create fields are optional. The code is normalized to uppercase. The code cannot be changed after the coupon has been used. Expiry must remain after start date; a new usage limit cannot be lower than the current usage count. Duplicate code returns 409.
 
-All fields are optional:
+### 8.8 Delete coupon
 
-```json
-{
-  "code": "SAVE15",
-  "discountPercentage": 15,
-  "usageLimit": 150,
-  "startDate": "2026-11-01T00:00:00.000Z",
-  "expiryDate": "2026-12-15T00:00:00.000Z",
-  "isActive": true
-}
-```
+`DELETE /coupon/delete-coupon/:id` — **ADMIN**
 
-| Field              | Required | Rules / notes                                                               |
-| ------------------ | -------- | --------------------------------------------------------------------------- |
-| code               | No       | 3–30 chars; normalized uppercase. Cannot change after coupon has been used. |
-| discountPercentage | No       | Integer 1–100.                                                              |
-| usageLimit         | No       | Integer >= 1; cannot be less than current usageCount.                       |
-| startDate          | No       | Valid date string.                                                          |
-| expiryDate         | No       | Valid date string; must remain after startDate.                             |
-| isActive           | No       | Boolean.                                                                    |
+Removes the coupon reference and discount values from carts that currently use it, then deletes the coupon. Returns `{ "message": "Coupon deleted successfully" }` inside the response envelope.
 
-### Behavior
-
-- Validates ID and coupon existence.
-- Normalizes code if provided.
-- Prevents code change after use.
-- Checks duplicate code.
-- Validates resulting date range and usage limit.
-- Assigns supplied fields and saves.
-- Populates creator.
-- Converts duplicate key errors to conflict.
-
-### Errors
-
-- `400`: invalid ID, date range, code change after use, usage limit below current count, or DTO validation failure.
-- `401`: unauthorized.
-- `403`: non-admin.
-- `404`: coupon not found.
-- `409`: duplicate code.
-
-## 8.8 Delete Coupon
-
-**DELETE** `{{BASE_URL}}/coupon/delete-coupon/:id`
-**Auth:** ADMIN
-**Body:** None
-
-### Behavior
-
-- Validates ID and finds coupon.
-- Finds carts referencing this coupon.
-- Removes coupon from those carts and resets discount values.
-- Deletes coupon document.
-
-### Response
-
-```json
-{
-  "message": "Coupon deleted successfully"
-}
-```
-
-### Errors
-
-- `400`: invalid coupon ID.
-- `401`: unauthorized.
-- `403`: non-admin.
-- `404`: coupon not found.
+**Pricing/concurrency note:** validation and application read cart/coupon state and save the cart in separate steps. The order service revalidates a coupon at order creation and consumes coupon usage during confirmation, but cart coupon application itself is not a single atomic transaction.
 
 ---
 
-# 9. Order Module
+## 9. Review module
 
-Base path: `{{BASE_URL}}/order`
+Base path: `{{BASE_URL}}/review`.
 
-## 9.1 Create Order
+### 9.1 Create review
 
-**POST** `{{BASE_URL}}/order/create-order`
-**Auth:** Authenticated
-**Content-Type:** `application/json`
+`POST /review/create-review` — **Authenticated**
 
-### Request Body
+Request:
+
+```json
+{
+  "productId": "65f000000000000000000001",
+  "rating": 5,
+  "comment": "Excellent product and fast delivery."
+}
+```
+
+| Field | Required | Validation |
+| --- | --- | --- |
+| `productId` | Yes | MongoDB ObjectId |
+| `rating` | Yes | Integer, 1–5 |
+| `comment` | Yes | Non-empty string |
+
+The product must exist. A user may have only one review per product; this is checked in the service and enforced by a unique compound database index on `user + product`. The created review populates user and product.
+
+**Purchase verification note:** the current implementation does not require a completed/delivered order before a review can be created.
+
+### 9.2 List reviews
+
+`GET /review?page=1&limit=10` — **Public**
+
+Returns paginated reviews, newest first, with user and product populated. The user selection includes first name, last name, and email.
+
+### 9.3 List reviews for a product
+
+`GET /review/product/:productId?page=1&limit=10` — **Public**
+
+Validates the product ID and verifies the product exists. Returns paginated reviews for that product, newest first.
+
+### 9.4 Product rating summary
+
+`GET /review/product/:productId/summary` — **Public**
+
+Returns aggregated rating information.
+
+Example:
+
+```json
+{
+  "averageRating": 4.6,
+  "totalReviews": 12,
+  "ratingDistribution": {
+    "1": 0,
+    "2": 1,
+    "3": 1,
+    "4": 2,
+    "5": 8
+  }
+}
+```
+
+When no reviews exist, average and counts are zero.
+
+### 9.5 Get one review
+
+`GET /review/:id` — **Public**
+
+Returns one review with user and product populated. Invalid ID returns 400; missing review returns 404.
+
+### 9.6 Update review
+
+`PATCH /review/update-review/:id` — **Authenticated; owner only**
+
+Request (both fields optional):
+
+```json
+{
+  "rating": 4,
+  "comment": "Updated review text."
+}
+```
+
+Only the review owner can update it. Rating remains an integer from 1 to 5. Returns the updated review with user and product populated.
+
+### 9.7 Delete review
+
+`DELETE /review/delete-review/:id` — **Authenticated; owner only**
+
+Deletes the review. A different user receives 403; missing review returns 404.
+
+Response data:
+
+```json
+{
+  "message": "Review deleted successfully"
+}
+```
+
+---
+
+## 10. Order module
+
+Base path: `{{BASE_URL}}/order`.
+
+### 10.1 Create order
+
+`POST /order/create-order` — **Authenticated**
+
+Request:
 
 ```json
 {
   "items": [
     {
-      "product": "PRODUCT_OBJECT_ID",
+      "product": "65f000000000000000000001",
       "quantity": 2
     },
     {
-      "product": "ANOTHER_PRODUCT_OBJECT_ID",
+      "product": "65f000000000000000000002",
       "quantity": 1
     }
   ],
   "shippingAddress": {
-    "fullName": "Customer Name",
-    "phone": "01000000000",
+    "fullName": "Wagih Ahmed",
+    "phone": "+201000000000",
     "address": "Street and building details",
-    "city": "Cairo"
+    "city": "Zagazig"
   },
-  "couponCode": "SAVE10",
+  "couponCode": "WELCOME10",
   "paymentMethod": "CASH",
-  "notes": "Please call before delivery"
+  "notes": "Please call before delivery."
 }
 ```
 
-| Field                    | Required | Rules / notes                                               |
-| ------------------------ | -------- | ----------------------------------------------------------- |
-| items                    | Yes      | Non-empty array.                                            |
-| items[].product          | Yes      | Valid MongoDB Product ID.                                   |
-| items[].quantity         | Yes      | Integer, minimum 1.                                         |
-| shippingAddress.fullName | Yes      | Non-empty string.                                           |
-| shippingAddress.phone    | Yes      | Non-empty string.                                           |
-| shippingAddress.address  | Yes      | Non-empty string.                                           |
-| shippingAddress.city     | Yes      | Non-empty string.                                           |
-| couponCode               | No       | Non-empty string if supplied; normalized uppercase/trimmed. |
-| paymentMethod            | Yes      | `CASH` or `CARD`.                                           |
-| notes                    | No       | String, maximum 500 characters.                             |
+#### Request fields
 
-### Behavior
+| Field | Required | Validation |
+| --- | --- | --- |
+| `items` | Yes | Non-empty array |
+| `items[].product` | Yes | MongoDB Product ID |
+| `items[].quantity` | Yes | Integer, minimum 1 |
+| `shippingAddress` | Yes | Nested object |
+| `shippingAddress.fullName` | Yes | Non-empty string |
+| `shippingAddress.phone` | Yes | Non-empty string |
+| `shippingAddress.address` | Yes | Non-empty string |
+| `shippingAddress.city` | Yes | Non-empty string |
+| `couponCode` | No | Non-empty string when supplied |
+| `paymentMethod` | Yes | `CASH` or `CARD` |
+| `notes` | No | String, max 500 characters |
 
-- Fetches requested products and verifies all unique product IDs exist.
-- Merges repeated product IDs into a combined quantity.
-- Checks current stock availability.
-- Calculates each unit price after product-level discount.
-- Saves product snapshots (product reference, name, first image, discounted unit price, quantity, item subtotal).
-- Validates optional coupon and calculates order-level discount.
-- Current shipping cost is 0.
-- Calculates order total on the server.
-- Creates order as `PENDING`.
-- **Stock is checked but not reserved/deducted at creation.** Stock deduction and coupon usage consumption happen on confirmation.
+#### Pricing and stock behavior
 
-### Response
+The order service:
+1. Loads the products from MongoDB; client-supplied prices are not accepted.
+2. Verifies that every product exists.
+3. Merges repeated product IDs and totals their quantities.
+4. Checks current stock availability.
+5. Calculates each product's discounted price from current product price/discount.
+6. Saves item snapshots containing product reference, name, image, price, quantity, and subtotal.
+7. Validates an optional coupon and calculates the discount against the current order subtotal.
+8. Currently sets shipping cost to zero.
+9. Creates an order with `orderStatus: PENDING` and `paymentStatus: PENDING`.
 
-Returns created order document. Example fields:
+**Stock is not reserved or deducted during order creation.** Stock is deducted later when an admin confirms the order. Multiple pending orders can therefore be created against the same available stock; confirmation performs conditional stock updates in a MongoDB transaction, so an order can fail confirmation if stock is no longer sufficient.
 
-```json
-{
-  "_id": "ORDER_ID",
-  "orderStatus": "PENDING",
-  "paymentStatus": "PENDING",
-  "paymentMethod": "CASH",
-  "subtotal": 2000,
-  "shippingCost": 0,
-  "discount": 200,
-  "total": 1800,
-  "items": [],
-  "shippingAddress": {}
-}
-```
+The created order is returned inside `data`.
 
-### Errors
+### 10.2 Confirm order
 
-- `400`: invalid/missing product IDs, insufficient stock, invalid/expired/used coupon, usage limit reached, or DTO validation failure.
-- `401`: unauthorized.
-- `404`: product or coupon not found.
+`POST /order/confirm-order/:id` — **ADMIN**
 
-## 9.2 Confirm Order
+No request body.
 
-**POST** `{{BASE_URL}}/order/confirm-order/:id`
-**Auth:** ADMIN
-**Body:** None
+The service starts a MongoDB transaction and:
+- loads the order and requires `orderStatus = PENDING`;
+- checks that stock has not already been deducted;
+- conditionally decrements each product stock only when enough stock remains;
+- consumes the associated coupon when present, checking active dates, usage limit, and prior use;
+- sets `orderStatus = CONFIRMED`, `confirmedAt`, and `stockDeductedAt`.
 
-### Behavior
+All database operations in this workflow are executed in one MongoDB transaction. If any step fails, the transaction is rolled back.
 
-- Validates order ID.
-- Runs confirmation in a MongoDB transaction.
-- Only `PENDING` orders can be confirmed.
-- Rejects an order whose stock has already been deducted.
-- For every order item, performs a conditional stock decrement only if available stock is at least the requested quantity.
-- Revalidates coupon at confirmation time and atomically increments coupon usage/adds user to `usedBy`.
-- Sets `orderStatus=CONFIRMED`, `confirmedAt`, and `stockDeductedAt`.
-- If any operation fails, transaction aborts and previous writes are rolled back.
-- Does not set `paymentStatus=PAID`.
+Errors include 400 for non-pending orders, insufficient stock, already deducted stock, or invalid/unavailable coupon; 404 for missing order/product/coupon.
 
-### Response
+### 10.3 Cancel order
 
-Returns updated order document.
+`PATCH /order/cancel/:id` — **Authenticated**
 
-### Errors
+No request body. The service applies ownership and status rules:
 
-- `400`: invalid ID, order not pending, stock already deducted, insufficient stock, coupon no longer valid/available, or confirmation failed.
-- `401`: unauthorized.
-- `403`: non-admin.
-- `404`: order or coupon not found.
-- Transaction requires MongoDB replica set or sharded cluster; standalone MongoDB does not support multi-document transactions.
+| Caller | Cancellable statuses |
+| --- | --- |
+| Order owner (`USER`) | `PENDING`, `CONFIRMED` |
+| Admin | `PENDING`, `CONFIRMED`, `PROCESSING` |
 
-## 9.3 Cancel Order
+Cancellation runs in a MongoDB transaction. If stock had been deducted, it restores the product quantities. If coupon usage had been consumed, it restores coupon usage and removes the user from `usedBy`. The order is marked `CANCELLED` and `cancelledAt` is set.
 
-**PATCH** `{{BASE_URL}}/order/cancel/:id`
-**Auth:** Authenticated
-**Body:** None
+Errors: 403 for a non-owner non-admin; 400 for unsupported status or inconsistent stock state; 404 for missing order/product/coupon.
 
-### Authorization and Allowed Statuses
+### 10.4 List my orders
 
-| Role  | Allowed statuses                         |
-| ----- | ---------------------------------------- |
-| USER  | `PENDING`, `CONFIRMED` — own order only. |
-| ADMIN | `PENDING`, `CONFIRMED`, `PROCESSING`.    |
+`GET /order/my-orders?page=1&limit=10` — **Authenticated**
 
-### Behavior
+Returns the current user's orders, newest first, with pagination.
 
-- Validates order ID and finds order.
-- Checks owner/admin authorization.
-- Rejects disallowed status transitions.
-- Uses transaction to change order to `CANCELLED`.
-- If stock was deducted, restores item quantities to product stock.
-- If coupon usage was consumed, decrements `usageCount` and removes user from `usedBy`.
-- If a step fails, transaction rolls back.
-- Current cancellation implementation does not issue payment refunds.
+### 10.5 List all orders
 
-### Response
+`GET /order?page=1&limit=10&status=PENDING&fromDate=2026-01-01T00:00:00.000Z&toDate=2026-12-31T23:59:59.000Z` — **ADMIN**
 
-Returns cancelled order document.
+Query parameters:
 
-### Errors
+| Query | Default | Validation |
+| --- | --- | --- |
+| `page` | 1 | Integer, minimum 1 |
+| `limit` | 10 | Integer, 1–100 |
+| `status` | — | One of the order statuses below |
+| `fromDate` | — | ISO date string |
+| `toDate` | — | ISO date string |
 
-- `400`: invalid ID, disallowed status, inconsistent stock deduction state, restore failure.
-- `401`: unauthorized.
-- `403`: user does not own order.
-- `404`: order/product not found.
-- Transaction errors.
+If both dates are supplied, `fromDate` must be less than or equal to `toDate`. Returns paginated orders newest first.
 
-## 9.4 Get My Orders
+### 10.6 Get order by ID
 
-**GET** `{{BASE_URL}}/order/my-orders?page=1&limit=10`
-**Auth:** Authenticated
-**Body:** None
+`GET /order/:id` — **Authenticated**
 
-### Query Parameters
+Admins can retrieve any order. Regular users can retrieve only their own order. Invalid ID returns 400; an inaccessible/nonexistent order returns 404.
 
-| Parameter | Required | Default / rules            |
-| --------- | -------- | -------------------------- |
-| page      | No       | Default 1; integer >= 1.   |
-| limit     | No       | Default 10; integer 1–100. |
+### 10.7 Order and payment enums
 
-### Behavior
+Order statuses:
 
-- Derives user ID from token.
-- Filters orders by current user.
-- Sorts newest first.
-- Applies pagination.
-- Runs order query and count query.
+- `PENDING`
+- `CONFIRMED`
+- `PROCESSING`
+- `SHIPPED`
+- `DELIVERED`
+- `CANCELLED`
 
-### Response Shape
+Payment methods:
 
-```json
-{
-  "success": true,
-  "data": [
-    {
-      "_id": "ORDER_ID",
-      "orderStatus": "PENDING",
-      "paymentStatus": "PENDING",
-      "total": 1800,
-      "createdAt": "2026-11-18T12:00:00.000Z"
-    }
-  ],
-  "pagination": {
-    "total": 25,
-    "page": 1,
-    "limit": 10,
-    "totalPages": 3
-  }
-}
-```
+- `CASH`
+- `CARD`
 
-Order entries above are abbreviated. Global response interceptor may wrap the returned object under an outer `data`.
+Payment statuses:
 
-### Errors
+- `PENDING`
+- `PAID`
+- `FAILED`
+- `REFUNDED`
 
-- `401`: unauthorized.
-- Query validation errors.
-
-## 9.5 Get Order By ID
-
-**GET** `{{BASE_URL}}/order/:id`
-**Auth:** Authenticated
-
-### Behavior
-
-- Validates order ID.
-- USER can retrieve only their own order.
-- ADMIN can retrieve any order.
-- Finds order by ID plus owner filter for USER.
-
-### Response Shape
-
-```json
-{
-  "success": true,
-  "data": {
-    "_id": "ORDER_ID",
-    "orderStatus": "CONFIRMED",
-    "paymentStatus": "PENDING",
-    "total": 1800
-  }
-}
-```
-
-### Errors
-
-- `400`: invalid order ID.
-- `401`: unauthorized.
-- `404`: order not found or user does not own it.
-
-## 9.6 Admin: Get All Orders
-
-**GET** `{{BASE_URL}}/order?page=1&limit=10&status=CONFIRMED`
-**Auth:** ADMIN
-**Body:** None
-
-### Query Parameters
-
-| Parameter | Required | Default / rules                                   |
-| --------- | -------- | ------------------------------------------------- |
-| page      | No       | Default 1; integer >= 1.                          |
-| limit     | No       | Default 10; integer 1–100.                        |
-| status    | No       | One of OrderStatus enum values.                   |
-| fromDate  | No       | ISO date string; inclusive createdAt lower bound. |
-| toDate    | No       | ISO date string; inclusive createdAt upper bound. |
-
-### Supported Status Values
-
-`PENDING`, `CONFIRMED`, `PROCESSING`, `SHIPPED`, `DELIVERED`, `CANCELLED`.
-
-### Examples
-
-```http
-GET {{BASE_URL}}/order?page=1&limit=10
-GET {{BASE_URL}}/order?status=PENDING
-GET {{BASE_URL}}/order?fromDate=2026-11-01T00:00:00.000Z&toDate=2026-11-18T23:59:59.999Z
-GET {{BASE_URL}}/order?status=CONFIRMED&page=2&limit=5
-```
-
-### Behavior
-
-- Validates fromDate is not later than toDate.
-- Filters by status and/or createdAt range.
-- Sorts newest first.
-- Applies pagination and returns total count.
-
-### Response
-
-Same `data` and `pagination` structure as Get My Orders.
-
-### Errors
-
-- `400`: invalid query values or fromDate later than toDate.
-- `401`: unauthorized.
-- `403`: non-admin.
-
-## Order Model Reference
-
-| Field                 | Type        | Description                                                    |
-| --------------------- | ----------- | -------------------------------------------------------------- |
-| _id                   | string      | MongoDB order ID.                                              |
-| user                  | ID          | Order owner.                                                   |
-| items                 | array       | Product snapshots.                                             |
-| items[].product       | ID          | Product reference.                                             |
-| items[].name          | string      | Product name snapshot.                                         |
-| items[].image         | object      | First product image snapshot in create logic.                  |
-| items[].price         | number      | Unit price after product discount.                             |
-| items[].quantity      | number      | Ordered quantity.                                              |
-| items[].subtotal      | number      | Unit price × quantity.                                         |
-| shippingAddress       | object      | fullName, phone, address, city.                                |
-| coupon                | object/null | Coupon reference, code snapshot, discountAmount.               |
-| subtotal              | number      | Sum of item subtotals.                                         |
-| shippingCost          | number      | Currently 0.                                                   |
-| discount              | number      | Coupon discount amount.                                        |
-| total                 | number      | subtotal + shippingCost - discount, minimum 0.                 |
-| paymentMethod         | enum        | CASH or CARD.                                                  |
-| paymentStatus         | enum        | PENDING, PAID, FAILED, REFUNDED.                               |
-| orderStatus           | enum        | PENDING, CONFIRMED, PROCESSING, SHIPPED, DELIVERED, CANCELLED. |
-| confirmedAt           | date/null   | Confirmation timestamp.                                        |
-| stockDeductedAt       | date/null   | Stock deduction timestamp.                                     |
-| notes                 | string      | Optional; max 500 chars.                                       |
-| cancelledAt           | date/null   | Cancellation timestamp.                                        |
-| createdAt / updatedAt | date        | Mongoose timestamps.                                           |
+**Payment integration limitation:** the current code stores payment method and payment status fields but does not implement a card payment gateway, payment intent/session creation, verified payment webhook, or refund provider. An admin confirming an order is an order/inventory action; it is not proof that a CARD payment has succeeded.
 
 ---
 
-# 10. Root / Health Route
+## 11. Application endpoint
 
-## Get Application Root
+### Health/root response
 
-**GET** `{{BASE_URL}}/`
-**Auth:** Public
-**Body:** None
+`GET /` — **Public**
 
-### Behavior
-
-Returns the application greeting string from `AppService`.
-
-### Response
-
-A plain string / greeting response, according to the current AppController.
+The route is defined by `AppController` and returns the application service's root response. It is a simple application endpoint, not a full dependency-health check for MongoDB, Redis, SMTP, and Cloudinary.
 
 ---
 
-# 11. Frontend Integration Flow
+## 12. Cache behavior
 
-## Authentication
+Redis caching is applied to selected GET endpoints:
 
-1. Sign up.
-2. Verify email using OTP.
-3. Login and store access token securely.
-4. Send `Authorization: Bearer <access_token>` on protected calls.
-5. Fetch profile using `/auth/profile`.
+- `GET /category`
+- `GET /category/:id`
+- `GET /brand`
+- `GET /brand/:id`
+- `GET /product`
+- `GET /product/:id`
 
-## Catalog
+The configured TTL is **300 seconds (5 minutes)**. Cache keys include the request URL and namespace. Admin users bypass cache. Category, brand, and product write controllers invalidate their corresponding cache namespace after successful operations.
 
-1. Fetch categories and brands.
-2. Fetch product list.
-3. Fetch product details by ID.
-4. Admin can create/update/delete catalog resources.
-
-## Cart and Coupon
-
-1. Add products to cart.
-2. Fetch cart.
-3. Update/remove cart items.
-4. Validate coupon.
-5. Apply or remove coupon.
-
-## Reviews
-
-1. Submit review for product.
-2. Fetch public reviews.
-3. Owner can update/delete own review.
-
-## Orders
-
-1. Create order from checkout data.
-2. Fetch customer order history.
-3. Fetch order details.
-4. Admin lists and confirms orders.
-5. User/admin cancels only when role/status rules allow.
-6. Read `orderStatus` and `paymentStatus` separately.
+Cart, coupon, review, and order endpoints are not decorated with this response cache in the inspected controllers.
 
 ---
 
-# 12. Important Implementation Notes / Verify Before Release
+## 13. Environment variables
 
-1. **Authorization format:** current source uses `Bearer <token>`, not role-prefixed token text.
-2. **Signup role:** current signup DTO includes optional `role`. Backend should not accept ADMIN role from public signup; assign USER server-side.
-3. **Refresh/logout:** login returns a refresh token, but no refresh or logout endpoint exists in the inspected AuthController.
-4. **Email resend message:** resend OTP service currently responds with `"Email verified successfully"`; this wording should be corrected.
-5. **Global response wrapper:** `TransformInterceptor` wraps successful responses; controller methods that already return `success/data` objects can be nested.
-6. **Category/Brand single GET:** their current service methods do not explicitly throw NotFound for missing documents.
-7. **Product GET:** no list pagination/filtering is currently exposed by ProductController.
-8. **Image uploads:** accepted image types and 5 MB limit are configured in Multer.
-9. **Redis cache:** Category, Brand, Product GET endpoints use optional auth and a 300-second TTL for Guest/USER. ADMIN bypasses cache. Mutations invalidate their module namespace.
-10. **Order stock:** create checks stock but does not reserve it. Confirmation performs transactional deduction.
-11. **Order payment:** confirming an order does not mean payment is complete; paymentStatus is independent.
-12. **Mongo transactions:** Order confirm/cancel need MongoDB replica set or sharded cluster.
-13. **No invented endpoints:** this guide lists routes found in the inspected controllers. It does not add endpoints merely because a frontend might normally need them.
+The current source reads the following environment variable names:
+
+| Variable | Used for |
+| --- | --- |
+| `PORT` | HTTP port; defaults to 3040 |
+| `DB_URI` | MongoDB connection string |
+| `REDIS_URL` | Redis connection string |
+| `USER_ACCESS_SECRET` | USER access-token signing/verification |
+| `USER_ACCESS_EXPIRATION` | USER access-token lifetime |
+| `USER_REFRESH_SECRET` | USER refresh-token signing/verification |
+| `USER_REFRESH_EXPIRATION` | USER refresh-token lifetime |
+| `ADMIN_ACCESS_SECRET` | ADMIN access-token signing/verification |
+| `ADMIN_ACCESS_EXPIRATION` | ADMIN access-token lifetime |
+| `ADMIN_REFRESH_SECRET` | ADMIN refresh-token signing/verification |
+| `ADMIN_REFRESH_EXPIRATION` | ADMIN refresh-token lifetime |
+| `MAIL_USER` | Gmail SMTP username |
+| `MAIL_PASS` | Gmail SMTP password/app password |
+| `CLOUDINARY_CLOUD_NAME` | Cloudinary cloud name |
+| `CLOUDINARY_API_KEY` | Cloudinary API key |
+| `CLOUDINARY_API_SECRET` | Cloudinary API secret |
+| `GOOGLE_CLIENT_ID` | Google ID-token audience/client ID |
+| `CORS_ORIGIN` | Comma-separated allowed origins |
+| `COOKIE_SAME_SITE` | Optional cookie SameSite setting: `lax` or `none` |
+
+In local development, configuration loads from `config/dev.env`. In production, provide the variables through the deployment environment. Never commit secrets.
 
 ---
 
-# 13. Source Files Reviewed
+## 14. Operational requirements and current limitations
 
-- Feature controllers: Auth, Category, Brand, Product, Cart, Review, Coupon, Order.
-- Feature DTOs: signup/login/OTP, category, brand, product, cart, review, coupon, order, order query.
-- Relevant services: Auth, Category, Brand, Product, Cart, Review, Coupon, Order.
-- Guards: AuthGuard, OptionalAuthGuard, AdminGuard.
-- Global validation/response behavior and Multer upload configuration.
-- Enums: Role, OrderStatus, PaymentMethod, PaymentStatus.
-- Main application configuration and module registration.
+1. **MongoDB transactions:** order confirmation and cancellation use multi-document transactions. MongoDB must run as a replica set or sharded cluster; a standalone MongoDB server does not support these transactions.
+2. **Email delivery:** mail is sent synchronously through Gmail SMTP. The mail service catches/logs sending errors, so a successful API response does not necessarily prove successful delivery. No queue or retry worker is configured.
+3. **OTP throttling:** no application-level rate limiter is currently attached to OTP resend.
+4. **Optional authentication:** OptionalAuthGuard does not check the stored session like AuthGuard does. Do not use this as the only protection for sensitive operations.
+5. **Review eligibility:** review creation checks that the product exists and prevents duplicate reviews per user/product, but it does not check for a delivered order.
+6. **Cart price snapshot:** cart totals use stored cart item unit prices. Order creation recalculates against current product prices and is the final price source.
+7. **Coupon atomicity:** coupon validation/application to a cart is not an atomic multi-document workflow. Coupon usage is checked and consumed again during order confirmation.
+8. **Stock reservation:** stock is deducted at admin confirmation, not when the order is created.
+9. **Payments:** CARD is an allowed payment method value, but no gateway/webhook/refund integration exists yet.
+10. **Cloudinary cleanup:** image deletion is synchronous with the relevant service; no outbox or durable background retry worker exists.
+
+These notes are intentionally explicit so client developers do not rely on behavior that is not implemented yet.
+
+---
+
+## 15. Related files
+
+- [Project README](../README.md)
+- [Authentication controller](../src/auth/auth.controller.ts)
+- [Product controller](../src/product/product.controller.ts)
+- [Cart controller](../src/cart/cart.controller.ts)
+- [Coupon controller](../src/coupon/coupon.controller.ts)
+- [Review controller](../src/review/review.controller.ts)
+- [Order controller](../src/order/order.controller.ts)
