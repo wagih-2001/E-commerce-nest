@@ -15,7 +15,6 @@ import {
   UseGuards,
   UseInterceptors,
 } from '@nestjs/common';
-
 import type { Request as ExpressRequest, Response } from 'express';
 import { AuthService } from './auth.service.js';
 import type { HUserDocument } from '../DB/models/user.model.js';
@@ -28,11 +27,11 @@ import { ResetPasswordDto } from './dto/reset-password.dto.js';
 import { AuthGuard } from '../common/guards/auth.guard.js';
 import { FileInterceptor } from '@nestjs/platform-express';
 import { multerOptions } from '../common/utils/multer.utils.js';
-
 import {
   REFRESH_COOKIE_NAME,
   getRefreshCookieOptions,
 } from '../common/utils/cookie.utils.js';
+import { GoogleLoginDto } from './dto/google-login.dto.js';
 
 interface AuthenticatedRequest extends ExpressRequest {
   user: HUserDocument;
@@ -56,14 +55,12 @@ export class AuthController {
   }
 
   // EMAIL VERIFICATION
-
   @Patch('verify-email')
   async verifyEmail(@Body() verifyEmailDto: VerifyEmailDto) {
     return await this.authService.verifyEmail(verifyEmailDto);
   }
 
   // RESEND OTP
-
   @Patch('resend-otp')
   async resendOtp(@Body() resendOtpDto: ResendOtpDto) {
     return await this.authService.resendOtp(resendOtpDto);
@@ -100,8 +97,35 @@ export class AuthController {
     };
   }
 
-  // REFRESH TOKEN
+  // GOOGLE LOGIN
+  @Post('google')
+  @HttpCode(HttpStatus.OK)
+  async googleLogin(
+    @Body() googleLoginDto: GoogleLoginDto,
+    @Req() request: ExpressRequest,
+    @Res({ passthrough: true }) response: Response,
+  ) {
+    const result = await this.authService.googleLogin(googleLoginDto.idToken, {
+      userAgent: request.get('user-agent'),
+      ipAddress: request.ip,
+    });
 
+    response.cookie(
+      REFRESH_COOKIE_NAME,
+      result.refreshToken,
+      getRefreshCookieOptions(),
+    );
+
+    return {
+      success: true,
+      message: 'Google login successful',
+      data: {
+        accessToken: result.accessToken,
+      },
+    };
+  }
+
+  // REFRESH TOKEN
   @Post('refresh-token')
   @HttpCode(HttpStatus.OK)
   async refreshToken(
@@ -134,7 +158,6 @@ export class AuthController {
   }
 
   // LOGOUT CURRENT DEVICE
-
   @Post('logout')
   @HttpCode(HttpStatus.OK)
   async logout(
@@ -158,7 +181,6 @@ export class AuthController {
   }
 
   // GET ALL ACTIVE SESSIONS
-
   @Get('sessions')
   @UseGuards(AuthGuard)
   async getSessions(@Req() request: AuthenticatedRequest) {
@@ -174,7 +196,6 @@ export class AuthController {
   }
 
   // LOGOUT SPECIFIC DEVICE
-
   @Delete('sessions/:sessionId')
   @UseGuards(AuthGuard)
   @HttpCode(HttpStatus.OK)
@@ -200,7 +221,6 @@ export class AuthController {
   }
 
   // LOGOUT ALL DEVICES
-
   @Post('logout-all')
   @UseGuards(AuthGuard)
   @HttpCode(HttpStatus.OK)
@@ -221,7 +241,6 @@ export class AuthController {
   }
 
   // FORGOT PASSWORD
-
   @Post('forgot-password')
   @HttpCode(HttpStatus.OK)
   async forgotPassword(@Body() forgotPasswordDto: ForgotPasswordDto) {
@@ -229,7 +248,6 @@ export class AuthController {
   }
 
   // RESET PASSWORD
-
   @Post('reset-password')
   @HttpCode(HttpStatus.OK)
   async resetPassword(
@@ -242,7 +260,6 @@ export class AuthController {
   }
 
   // PROFILE
-
   @Get('profile')
   @UseGuards(AuthGuard)
   async getProfile(@Req() request: AuthenticatedRequest) {
@@ -254,7 +271,6 @@ export class AuthController {
   }
 
   // PROFILE PICTURE
-
   @Patch('profile-pic')
   @UseGuards(AuthGuard)
   @UseInterceptors(FileInterceptor('file', multerOptions))

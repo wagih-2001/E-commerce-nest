@@ -3,26 +3,24 @@ import {
   Injectable,
   UnauthorizedException,
 } from '@nestjs/common';
-
 import { InjectModel } from '@nestjs/mongoose';
 import { Model, Types } from 'mongoose';
 import { compare } from 'bcrypt';
 import { createHash, randomInt, randomUUID } from 'node:crypto';
-
 import { CreateAuthDto } from './dto/create-auth.dto.js';
 import { VerifyEmailDto } from './dto/verify-email.dto.js';
 import { ResendOtpDto } from './dto/resend-otp.dto.js';
 import { LoginDto } from './dto/login.dto.js';
 import { ForgotPasswordDto } from './dto/forgot-password.dto.js';
 import { ResetPasswordDto } from './dto/reset-password.dto.js';
-
 import { HUserDocument, User } from '../DB/models/user.model.js';
-
 import { hash } from '../common/security/hash.js';
 import { MailService } from '../mail/mail.service.js';
 import { TokenService } from '../common/services/token.js';
 import { CloudinaryService } from '../common/services/cloudinary.js';
 import { RoleEnum } from '../common/enums/user.enum.js';
+import { GoogleAuthService } from '../common/services/google-auth.js';
+import { AuthProviderEnum } from '../common/enums/auth-provider.enum.js';
 
 interface LoginMetadata {
   userAgent?: string;
@@ -37,6 +35,7 @@ export class AuthService {
     private readonly _mailService: MailService,
     private readonly _tokenService: TokenService,
     private readonly _cloudinaryService: CloudinaryService,
+    private readonly _googleAuthService: GoogleAuthService,
   ) {}
 
   // Hash Refresh Token
@@ -171,6 +170,10 @@ export class AuthService {
       throw new UnauthorizedException('Invalid email or password');
     }
 
+    if (!user.password) {
+      throw new UnauthorizedException('Invalid email or password');
+    }
+
     const isPasswordValid = await compare(loginDto.password, user.password);
 
     if (!isPasswordValid) {
@@ -209,6 +212,187 @@ export class AuthService {
       refreshToken,
       refreshTokenExpiresAt,
     };
+  }
+
+  // Google Login
+
+  async googleLogin(
+    idToken: string,
+    metadata: LoginMetadata = {},
+  ): Promise<{
+    message: string;
+    accessToken: string;
+    refreshToken: string;
+    refreshTokenExpiresAt: Date;
+  }> {
+    const googlePayload = await this._googleAuthService.verifyIdToken(idToken);
+
+    const googleId = googlePayload.sub;
+    const email = googlePayload.email?.trim().toLowerCase();
+
+    if (!googleId || !email || googlePayload.email_verified !== true) {
+      throw new UnauthorizedException('Invalid Google account');
+    }
+
+    let user = await this._userModel.findOne({ googleId });
+
+    // 1. Existing Google account
+    if (!user) {
+      user = await this._userModel.findOne({ email });
+
+      // 2. Link Google to an existing account
+      if (user) {
+        if (!user.confirmEmail) {
+          throw new UnauthorizedException(
+            'Please verify your email before using Google Login',
+          );
+        }
+
+        if (user.googleId && user.googleId !== googleId) {
+          throw new UnauthorizedException(
+            'This email is already linked to another Google account',
+          );
+        }
+
+        user.googleId = googleId;
+
+        // Keep the original provider and password unchanged.
+        // Only update Google profile picture if the user has no custom picture.
+        if (!user.profilePic && googlePayload.picture) {
+          user.googleProfilePic = googlePayload.picture;
+        }
+
+        try {
+          await user.save();
+        } catch (error: unknown) {
+          const mongoError = error as { code?: number };
+
+          if (mongoError.code === 11000) {
+            throw new UnauthorizedException(
+              'This Google account is already linked to another user',
+            );
+          }
+
+          throw error;
+        }
+      } else {
+        // 3. Create a new Google account
+        const firstName = this.normalizeGoogleName(
+          googlePayload.given_name || googlePayload.name?.split(' ')[0],
+          'Google',
+        );
+
+        const lastName = this.normalizeGoogleName(
+          googlePayload.family_name ||
+            googlePayload.name?.split(' ').slice(1).join(' '),
+          'User',
+        );
+
+        try {
+          user = await this._userModel.create({
+            firstName,
+            lastName,
+            email,
+            googleId,
+            provider: AuthProviderEnum.GOOGLE,
+            googleProfilePic: googlePayload.picture,
+            confirmEmail: new Date(),
+            role: RoleEnum.USER,
+            sessions: [],
+          });
+        } catch (error: unknown) {
+          const mongoError = error as { code?: number };
+
+          if (mongoError.code !== 11000) {
+            throw error;
+          }
+
+          // Handle concurrent Google login / duplicate email creation.
+          user = await this._userModel.findOne({
+            $or: [{ googleId }, { email }],
+          });
+
+          if (!user) {
+            throw new UnauthorizedException(
+              'Unable to create or link Google account',
+            );
+          }
+
+          if (!user.confirmEmail) {
+            throw new UnauthorizedException(
+              'Please verify your email before using Google Login',
+            );
+          }
+
+          if (user.googleId && user.googleId !== googleId) {
+            throw new UnauthorizedException(
+              'This email is already linked to another Google account',
+            );
+          }
+
+          if (!user.googleId) {
+            user.googleId = googleId;
+
+            if (!user.profilePic && googlePayload.picture) {
+              user.googleProfilePic = googlePayload.picture;
+            }
+
+            try {
+              await user.save();
+            } catch (saveError: unknown) {
+              const saveMongoError = saveError as { code?: number };
+
+              if (saveMongoError.code === 11000) {
+                throw new UnauthorizedException(
+                  'This Google account is already linked to another user',
+                );
+              }
+
+              throw saveError;
+            }
+          }
+        }
+      }
+    }
+
+    // 4. Create application session
+    const sessionId = randomUUID();
+    const createdAt = new Date();
+
+    const { accessToken, refreshToken, refreshTokenExpiresAt } =
+      await this._tokenService.generateToken(
+        user._id.toString(),
+        user.role as RoleEnum,
+        sessionId,
+      );
+
+    user.sessions.push({
+      sessionId,
+      tokenHash: this.hashToken(refreshToken),
+      userAgent: metadata.userAgent,
+      ipAddress: metadata.ipAddress,
+      createdAt,
+      expiresAt: refreshTokenExpiresAt,
+      lastUsedAt: createdAt,
+    });
+
+    await user.save();
+
+    return {
+      message: 'Google login successful',
+      accessToken,
+      refreshToken,
+      refreshTokenExpiresAt,
+    };
+  }
+
+  private normalizeGoogleName(
+    value: string | undefined,
+    fallback: string,
+  ): string {
+    const normalized = value?.trim().slice(0, 20);
+
+    return normalized && normalized.length >= 2 ? normalized : fallback;
   }
 
   // Refresh Token Rotation
@@ -361,7 +545,7 @@ export class AuthService {
     // Delete the session by its ID.
     // This also handles a stale cookie after token rotation.
 
-    await this._userModel.updateOne(
+    const result = await this._userModel.updateOne(
       {
         _id: payload.sub,
         sessions: {
@@ -387,9 +571,7 @@ export class AuthService {
   // Get All Active Sessions
 
   async getSessions(userId: string) {
-    const user = await this._userModel
-      .findById(userId)
-      .select('sessions');
+    const user = await this._userModel.findById(userId).select('sessions');
 
     if (!user) {
       throw new UnauthorizedException('User not found');

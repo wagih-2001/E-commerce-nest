@@ -3,6 +3,7 @@ import { GenderEnum, RoleEnum } from '../../common/enums/user.enum.js';
 import { HydratedDocument, Types } from 'mongoose';
 import { hash } from '../../common/security/hash.js';
 import { Image, imageSchema } from '../../common/schemas/image.schema.js';
+import { AuthProviderEnum } from '../../common/enums/auth-provider.enum.js';
 
 @Schema({ _id: false })
 export class RefreshSession {
@@ -80,13 +81,22 @@ export class User {
 
   @Prop({ type: Date })
   OTPExpiresAt?: Date;
+  @Prop({
+    type: String,
+    enum: Object.values(AuthProviderEnum),
+    default: AuthProviderEnum.SYSTEM,
+    required: true,
+  })
+  provider: AuthProviderEnum;
 
   @Prop({
     type: String,
-    required: true,
     trim: true,
+    required: function (this: User) {
+      return this.provider === AuthProviderEnum.SYSTEM;
+    },
   })
-  password: string;
+  password?: string;
 
   @Prop({
     type: String,
@@ -111,6 +121,9 @@ export class User {
   @Prop({ type: imageSchema })
   profilePic?: Image;
 
+  @Prop({ type: String })
+  googleProfilePic?: string;
+
   @Prop({ type: imageSchema })
   coverPic?: Image;
 
@@ -120,6 +133,12 @@ export class User {
     default: [],
   })
   sessions: RefreshSession[];
+  @Prop({
+    type: String,
+    unique: true,
+    sparse: true,
+  })
+  googleId?: string;
 
   // Password Reset
   @Prop({ type: String })
@@ -132,7 +151,7 @@ export class User {
 export const userSchema = SchemaFactory.createForClass(User);
 
 userSchema.pre('save', async function () {
-  if (this.isModified('password')) {
+  if (this.isModified('password') && this.password) {
     this.password = await hash(this.password);
   }
 });

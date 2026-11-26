@@ -9,7 +9,8 @@ if (process.env.NODE_ENV !== 'production') {
 
 export const corsConfig = {
   origin: (
-    process.env.CORS_ORIGIN ?? 'http://localhost:3000,http://localhost:5173'
+    process.env.CORS_ORIGIN ??
+    'http://localhost:3000,http://localhost:5173,http://localhost:5500'
   )
     .split(',')
     .map((origin) => origin.trim())
